@@ -124,5 +124,34 @@ for (const v of [0, 1]){
   console.log('audio clip rms: playing', a.rms.toFixed(3), 'carried on', b.rms.toFixed(3), 'cleared', c.rms.toFixed(4));
   check(a.rms > 0.1 && b.rms > 0.1 && c.rms < 1e-3, 'audio clip starts, carries on, stops');
 }
+// ----- Witch Rack: new modules vs the original engine, per starter and per track -----
+{
+  const witch = (await import('../src/racks/witch/rack.js')).default;
+  const { starter:wStarter } = await import('../src/racks/witch/legacy.js');
+  const { genSource } = await import('../src/modules/chop-sampler/source.js');
+  const WL = new Function(fs.readFileSync(new URL('../legacy/witch/core.js', import.meta.url), 'utf8') + ';return { makeEngine };')();
+  const IDS = ['drag', 'voice', 'pads', 'lead', 'b808', 'drums'];
+  const src = P => genSource(P >= 4 ? 0 : P, 2, 0, 0);
+  function oldW(name, sec, tweak, secs){
+    const S = wStarter(name); if (tweak) tweak(S); const e = S.chain[Math.min(sec, S.chain.length - 1)];
+    const eng = WL.makeEngine(sr, () => {}); for (const k in S.params) eng.handle({t:'p', k, v:S.params[k]}); eng.handle({t:'bpm', v:S.bpm});
+    eng.handle({t:'buf', data:genSource(S.params['dg.src'] >= 4 ? 0 : S.params['dg.src'], S.params['dg.key'], S.bpm, sr)});
+    e.p.forEach((ix, d) => eng.handle({t:'pat', d, data:ix < 0 ? null : S.dev[d].pats[ix], now:true})); eng.handle({t:'play'});
+    return run((a, b, n) => eng.render(a, b, n), secs);
+  }
+  function newW(name, sec, tweak, secs){
+    const p = witch.make(name); if (tweak) tweak(p); const e = p.chain[Math.min(sec, p.chain.length - 1)];
+    const h = makeHost(sr, () => {}, registry); projectMessages(p, sectionPat(p, e)).forEach(m => h.handle(m));
+    const d = p.tracks[0].params; h.handle({t:'msg', id:'drag', m:{t:'buf', data:genSource(d.src >= 4 ? 0 : d.src, d.key, p.bpm, sr)}});
+    h.handle({t:'play'}); return run((a, b, n) => h.render(a, b, n), secs);
+  }
+  for (const [name] of witch.starters){
+    const a = oldW(name, 2, null, 5), b = newW(name, 2, null, 5), r = b.rms/a.rms;
+    console.log('witch', name.padEnd(10), 'old', fmt(a), '| new', fmt(b), '| ratio', r.toFixed(3));
+    check(b.bad === 0 && Math.abs(r - 1) < 0.02, 'witch ' + name + ' mix level');
+    IDS.forEach((id, d) => { const so = oldW(name, 2, S => { S.params['m'+d+'.solo'] = 1; }, 2.5), sn = newW(name, 2, p => { p.tracks[d].params['mix.solo'] = 1; }, 2.5);
+      if (so.rms < 1e-4 && sn.rms < 1e-4) return; const q = sn.rms/so.rms; if (!(Math.abs(q - 1) <= 0.005)) console.log('    ', id, 'old', fmt(so), 'new', fmt(sn), 'bad', so.bad, sn.bad); check(Math.abs(q - 1) < 0.03, `witch ${name} ${id} level`); });
+  }
+}
 console.log(fails ? fails + ' failure(s)' : 'all checks passed');
 process.exit(fails ? 1 : 0);

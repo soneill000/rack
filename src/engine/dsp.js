@@ -15,5 +15,8 @@ export function makeDSP(sr){
       run(x){ const v3 = x - b, v1 = a1*a + a2*v3, v2 = b + a2*a + a3*v3; a = 2*v1 - a; b = 2*v2 - b; o.lp = v2; o.bp = v1; o.hp = x - k*v1 - v2; } };
     return o;
   }
-  return { sr, PI, TAU, tc, mtof, blep, makeRnd, rnd: makeRnd(242), SVF };
+  // one shared noise source; a rack can choose its seed so renders repeat exactly
+  let state = 242;
+  const rnd = () => { state = (state*1664525 + 1013904223) >>> 0; return state/2147483648 - 1; };
+  return { sr, PI, TAU, tc, mtof, blep, makeRnd, rnd, reseed: v => { state = v >>> 0; }, SVF };
 }

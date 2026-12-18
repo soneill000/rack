@@ -21,6 +21,7 @@ export function newFx(type, id, params = {}){ return { id, type, params:{ ...FX[
 // defaults a control resets to on double-click
 export const trackDefaults = t => ({ ...MODULES[t.type].defaults(), ...MIX_DEF });
 export const fxDefaults = f => FX[f.type].defaults;
+export const MIX_KEYS = ['mix.lvl','mix.pan','mix.flt','mix.snd','mix.mute','mix.solo','mix.duck'];
 
 // fill anything missing from an older or partial save
 export function normalize(p, rack){
@@ -33,7 +34,8 @@ export function normalize(p, rack){
     if (m.ext) t.ext = { ...m.ext(), ...(t.ext || {}) };
     t.cur = Math.min(7, Math.max(0, t.cur | 0));
   }
-  for (const f of p.fx) f.params = { ...FX[f.type].defaults, ...f.params };
+  p.master = p.master || [];
+  for (const f of [...p.fx, ...p.master]) f.params = { ...FX[f.type].defaults, ...f.params };
   p.mode = ['song', 'arrange'].includes(p.mode) ? p.mode : 'pattern';
   if (p.arr){ p.arr = { bars:16, loop:null, cells:{}, auto:[], ...p.arr }; if (!p.arr.auto) p.arr.auto = []; }
   else if (p.mode === 'arrange') p.mode = 'pattern';

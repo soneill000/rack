@@ -31,3 +31,8 @@
 .file-status:empty{display:none}
 .knob.learn .cap{outline:3px dashed var(--acc, #c33);outline-offset:3px}
 .btn.rec[aria-pressed="true"]{background:#d0241b;color:#fff;border-color:#d0241b}
+/* rack picker in the rail */
+.rackpick{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;flex-basis:100%}
+.rackpick select{min-width:170px}
+.rackpick input[type=text]{height:30px;padding:0 8px;font:inherit;background:var(--glass, #fff);color:var(--glassink, inherit);border:1px solid var(--line, #888);border-radius:var(--radius, 0)}
+.rackpick [hidden]{display:none}

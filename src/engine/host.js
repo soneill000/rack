@@ -4,8 +4,10 @@ import { makeDSP } from './dsp.js';
 // instances (each with a channel strip) and an ordered FX bus, all addressed by string id.
 //
 // Messages in:
-//   {t:'add', id, kind:'track'|'fx', type, params?}   {t:'remove', id}   {t:'order', kind, ids}   {t:'reset'}
-//   {t:'p', id, k, v}   (id 'g' = global: vol, swing, ret, drive)
+//   {t:'add', id, kind:'track'|'fx'|'master', type, params?}   {t:'remove', id}   {t:'order', kind, ids}   {t:'reset'}
+//   {t:'p', id, k, v}   (id 'g' = global: vol, swing, ret, drive, seed)
+// FX run on the send bus; master effects run on the whole mix. A 'pump' effect ducks every track whose
+// mix.duck is on, each time a module calls io.kick() (kick drums, 808s).
 //   {t:'pat', id, data, now}   {t:'msg', id, m}   {t:'bpm', v}   {t:'play'}   {t:'stop'}
 // Messages out: {t:'s', s} step position (-1 when stopped).
 export function makeHost(sr, post, registry){
@@ -13,8 +15,10 @@ export function makeHost(sr, post, registry){
   const { PI } = D;
   let bpm = 120, playing = false, step = 0, count = 0;
   const g = { vol:.75, swing:0, ret:.75, drive:.75 };
-  const io = { stepLen: () => sr*15/bpm, playing: () => playing, post };
-  const tracks = [], fx = [], byId = new Map();
+  let pumpEnv = 0, pump = 0;
+  const io = { stepLen: () => sr*15/bpm, playing: () => playing, post, kick(){ pumpEnv = 1; } };
+  const tracks = [], fx = [], master = [], byId = new Map();
+  const listOf = kind => kind === 'fx' ? fx : kind === 'master' ? master : tracks;
   const OFF = {};
 
   function make(kind, id, type, params){
@@ -28,9 +32,9 @@ export function makeHost(sr, post, registry){
   }
   function remove(id){
     const n = byId.get(id); if (!n) return; byId.delete(id);
-    const list = n.kind === 'fx' ? fx : tracks, i = list.indexOf(n); if (i >= 0) list.splice(i, 1);
+    const list = listOf(n.kind), i = list.indexOf(n); if (i >= 0) list.splice(i, 1);
   }
-  function setPat(n, data){ n.pat = data; if (!data && n.inst.clear) n.inst.clear(); }
+  function setPat(n, data){ n.pat = data; if (n.inst.pattern) n.inst.pattern(data); if (!data && n.inst.clear) n.inst.clear(); }
 
   function tick(){
     const len = io.stepLen(), sh = g.swing*0.34, st = step, sd = len*((st & 1) ? 1 - sh : 1 + sh);
@@ -55,17 +59,17 @@ export function makeHost(sr, post, registry){
     }
   }
 
-  const bus = { l:0, r:0 };
+  const bus = { l:0, r:0 }, out = { l:0, r:0 };
   return {
     D,
     handle(m){
       switch(m.t){
         case 'add': { if (byId.has(m.id)) remove(m.id); const n = make(m.kind, m.id, m.type, m.params); if (!n) break;
-          const list = m.kind === 'fx' ? fx : tracks; list.splice(m.at == null ? list.length : m.at, 0, n); break; }
+          const list = listOf(m.kind); list.splice(m.at == null ? list.length : m.at, 0, n); break; }
         case 'remove': remove(m.id); break;
-        case 'reset': tracks.length = 0; fx.length = 0; byId.clear(); break;
-        case 'order': { const list = m.kind === 'fx' ? fx : tracks; const o = m.ids.map(id => byId.get(id)).filter(Boolean); list.length = 0; list.push(...o); break; }
-        case 'p': if (m.id === 'g') g[m.k] = m.v; else { const n = byId.get(m.id); if (n) n.prm[m.k] = m.v; } break;
+        case 'reset': tracks.length = 0; fx.length = 0; master.length = 0; byId.clear(); pump = pumpEnv = 0; break;
+        case 'order': { const list = listOf(m.kind); const o = m.ids.map(id => byId.get(id)).filter(Boolean); list.length = 0; list.push(...o); break; }
+        case 'p': if (m.id === 'g'){ g[m.k] = m.v; if (m.k === 'seed') D.reseed(m.v); } else { const n = byId.get(m.id); if (n) n.prm[m.k] = m.v; } break;
         case 'bpm': bpm = m.v; break;
         case 'pat': { const n = byId.get(m.id); if (!n) break; if (m.now || !playing){ setPat(n, m.data); n.pend = null; } else n.pend = m.data === null ? OFF : m.data; break; }
         case 'msg': { const n = byId.get(m.id); if (n && n.inst.msg){ if (n.inst.sync) n.inst.sync(); n.inst.msg(m.m); } break; }
@@ -76,14 +80,18 @@ export function makeHost(sr, post, registry){
     render(Lo, Ro, len){
       for (const n of tracks) if (n.inst.sync) n.inst.sync();
       for (const n of fx) if (n.inst.sync) n.inst.sync();
+      for (const n of master) if (n.inst.sync) n.inst.sync();
+      const pn = fx.find(n => n.type === 'pump'), pumpD = pn ? pn.prm.depth ?? .35 : 0, pumpR = D.tc(0.08 + (pn ? pn.prm.release ?? .4 : .4)*0.45);
       strips();
-      const master = g.vol*g.vol*1.2, retG = g.ret*g.ret/0.5625, md = g.drive;
-      const T = tracks.length, F = fx.length;
+      const vol = g.vol*g.vol*1.2, retG = g.ret*g.ret/0.5625, md = g.drive;
+      const T = tracks.length, F = fx.length, M = master.length;
       for (let i=0; i<len; i++){
         if (playing){ count -= 1; if (count <= 0) tick(); }
+        pump += (pumpEnv - pump)*0.25; pumpEnv *= pumpR;
+        const duck = 1 - pumpD*Math.min(1, pump);
         let cl = 0, cr = 0, bl = 0, br = 0;
         for (let t=0; t<T; t++){
-          const n = tracks[t]; let s = n.inst.tick();
+          const n = tracks[t]; let s = n.inst.tick(); if (n.prm['mix.duck']) s *= duck;
           n.gain += (n.tg - n.gain)*0.003;
           if (n.fm){ n.rf.run(s); s = n.fm === 1 ? n.rf.lp : n.rf.hp; }
           s *= n.gain; const x = n.snd, L = s*n.pl, R = s*n.pr;
@@ -91,8 +99,10 @@ export function makeHost(sr, post, registry){
         }
         bus.l = bl; bus.r = br;
         for (let f=0; f<F; f++) fx[f].inst.process(bus);
-        Lo[i] = Math.tanh((cl + bus.l*retG)*master*md);
-        if (Ro) Ro[i] = Math.tanh((cr + bus.r*retG)*master*md);
+        out.l = cl + bus.l*retG; out.r = cr + bus.r*retG;
+        for (let f=0; f<M; f++) master[f].inst.process(out);
+        Lo[i] = Math.tanh(out.l*vol*md);
+        if (Ro) Ro[i] = Math.tanh(out.r*vol*md);
       }
     }
   };

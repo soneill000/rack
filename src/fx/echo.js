@@ -5,7 +5,7 @@ export default { type:'echo', create(D, P, io){
   let w = 0, len = 1, fb = 0, lvl = 0;
   return {
     sync(){ lvl = P('level', .35); fb = P('fb', .4)*0.88; len = Math.min(N - 2, Math.round(P('time', 3)*io.stepLen()));
-      const t = 600*Math.pow(2, P('tone', .5)*5); tl.set(t, 0.7); tr.set(t, 0.7); },
+      const t = P('tbase', 600)*Math.pow(2, P('tone', .5)*5); tl.set(t, 0.7); tr.set(t, 0.7); },
     process(s){
       let r = w - len; if (r < 0) r += N;
       const el = bl[r], er = br[r]; tl.run(el); tr.run(er);

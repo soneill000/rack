@@ -7,7 +7,7 @@ function db(){
   return dbp;
 }
 const tx = async (mode, fn) => { const d = await db(); if (!d) return null; return new Promise(res => { try { const t = d.transaction(ST, mode), s = t.objectStore(ST), r = fn(s); t.oncomplete = () => res(r && r.result); t.onerror = () => res(null); } catch (e) { res(null); } }); };
-export const putClip = (uid, id, clip) => tx('readwrite', s => s.put({ name:clip.name, data:clip.data }, uid + '/' + id));
+export const putClip = (uid, id, clip) => tx('readwrite', s => s.put({ name:clip.name, data:clip.data, sr:clip.sr, generated:!!clip.generated }, uid + '/' + id));
 export const delClip = (uid, id) => tx('readwrite', s => s.delete(uid + '/' + id));
 export async function allClips(uid){
   const d = await db(); if (!d) return [];
