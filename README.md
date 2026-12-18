@@ -4,6 +4,8 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 
 ## Layout
 
+- `src/` — the modular rewrite (see CLAUDE.md for the architecture). `npm run build` → `dist/<rack>.html`. The **Body Rack** is the first rack rebuilt on it: same sound (sample-identical in the offline test), same look (pixel-identical page), old saves migrate.
+
 - `legacy/<rack>/` — the original single-file racks, split into `head.html`, `style.css`, `body.html`, `core.js` (sound engine + data, runs in an AudioWorklet), `ui.js`. Build with `python3 tools/build_legacy.py [rack]` → `dist/legacy/<rack>.html`.
   - In repo: **body** (EBM), **folk** (neofolk), **dungeon** (dungeon synth / Keller / 8-bit), **witch** (witch house).
   - Still only published as artifacts, to import when each is ported: Acid, Big Top Organ, Jungle, Dub, Sigil.
@@ -11,7 +13,7 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 
 ## Roadmap
 
-1. **Module refactor** — one module interface (DSP + params + pattern type + UI); a dynamic host engine (mixer, FX bus, transport). Rebuild the Body Rack on it as the proof.
+1. ✅ **Module refactor** — one module interface (DSP + params + pattern type + UI); a dynamic host engine (mixer, FX bus, transport). Body Rack rebuilt on it.
 2. **Rack builder** — add / remove / reorder modules, per-module skins, patch cables.
 3. **Playlist timeline** — FL-style clips per track, loop region, automation lanes.
 4. **Export** — offline render to WAV, stems and MIDI; project save / load.

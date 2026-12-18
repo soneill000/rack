@@ -1,0 +1,99 @@
+import { makeDSP } from './dsp.js';
+
+// The host runs inside the AudioWorklet. It owns the transport, a dynamic list of track
+// instances (each with a channel strip) and an ordered FX bus, all addressed by string id.
+//
+// Messages in:
+//   {t:'add', id, kind:'track'|'fx', type, params?}   {t:'remove', id}   {t:'order', kind, ids}   {t:'reset'}
+//   {t:'p', id, k, v}   (id 'g' = global: vol, swing, ret, drive)
+//   {t:'pat', id, data, now}   {t:'msg', id, m}   {t:'bpm', v}   {t:'play'}   {t:'stop'}
+// Messages out: {t:'s', s} step position (-1 when stopped).
+export function makeHost(sr, post, registry){
+  const D = makeDSP(sr);
+  const { PI } = D;
+  let bpm = 120, playing = false, step = 0, count = 0;
+  const g = { vol:.75, swing:0, ret:.75, drive:.75 };
+  const io = { stepLen: () => sr*15/bpm, playing: () => playing, post };
+  const tracks = [], fx = [], byId = new Map();
+  const OFF = {};
+
+  function make(kind, id, type, params){
+    const def = registry[type]; if (!def) return null;
+    const prm = Object.assign({}, params || {});
+    const P = (k, d) => { const v = prm[k]; return v === undefined ? d : v; };
+    const inst = def.create(D, P, io);
+    const node = { id, kind, type, prm, inst, pat:null, pend:null, gain:0, rf:D.SVF(), tg:0, pl:1, pr:1, snd:0, fm:0 };
+    byId.set(id, node);
+    return node;
+  }
+  function remove(id){
+    const n = byId.get(id); if (!n) return; byId.delete(id);
+    const list = n.kind === 'fx' ? fx : tracks, i = list.indexOf(n); if (i >= 0) list.splice(i, 1);
+  }
+  function setPat(n, data){ n.pat = data; if (!data && n.inst.clear) n.inst.clear(); }
+
+  function tick(){
+    const len = io.stepLen(), sh = g.swing*0.34, st = step, sd = len*((st & 1) ? 1 - sh : 1 + sh);
+    for (const n of tracks){
+      if (st === 0 && n.pend){ setPat(n, n.pend === OFF ? null : n.pend); n.pend = null; }
+      if (n.pat) n.inst.step(n.pat, st, sd);
+    }
+    post({t:'s', s:st});
+    count += sd; step = (st + 1) & 15;
+  }
+
+  // per-block channel-strip settings
+  function strips(){
+    let anySolo = false; for (const n of tracks) if (n.prm['mix.solo']) anySolo = true;
+    for (const n of tracks){
+      const P = n.prm, lv = P['mix.lvl'] ?? .75, pan = P['mix.pan'] ?? .5, f = P['mix.flt'] ?? .5;
+      n.tg = (P['mix.mute'] || (anySolo && !P['mix.solo'])) ? 0 : lv*lv*1.3;
+      n.pl = Math.cos(pan*PI/2)*1.414; n.pr = Math.sin(pan*PI/2)*1.414; n.snd = P['mix.snd'] ?? 0;
+      n.fm = 0;
+      if (f < 0.47){ n.fm = 1; n.rf.set(20000*Math.pow(2, -(0.47 - f)/0.47*8), 1.1); }
+      else if (f > 0.53){ n.fm = 2; n.rf.set(25*Math.pow(2, (f - 0.53)/0.47*8.3), 1.1); }
+    }
+  }
+
+  const bus = { l:0, r:0 };
+  return {
+    D,
+    handle(m){
+      switch(m.t){
+        case 'add': { if (byId.has(m.id)) remove(m.id); const n = make(m.kind, m.id, m.type, m.params); if (!n) break;
+          const list = m.kind === 'fx' ? fx : tracks; list.splice(m.at == null ? list.length : m.at, 0, n); break; }
+        case 'remove': remove(m.id); break;
+        case 'reset': tracks.length = 0; fx.length = 0; byId.clear(); break;
+        case 'order': { const list = m.kind === 'fx' ? fx : tracks; const o = m.ids.map(id => byId.get(id)).filter(Boolean); list.length = 0; list.push(...o); break; }
+        case 'p': if (m.id === 'g') g[m.k] = m.v; else { const n = byId.get(m.id); if (n) n.prm[m.k] = m.v; } break;
+        case 'bpm': bpm = m.v; break;
+        case 'pat': { const n = byId.get(m.id); if (!n) break; if (m.now || !playing){ setPat(n, m.data); n.pend = null; } else n.pend = m.data === null ? OFF : m.data; break; }
+        case 'msg': { const n = byId.get(m.id); if (n && n.inst.msg){ if (n.inst.sync) n.inst.sync(); n.inst.msg(m.m); } break; }
+        case 'play': step = 0; count = 0; playing = true; break;
+        case 'stop': playing = false; for (const n of tracks) if (n.inst.stop) n.inst.stop(); post({t:'s', s:-1}); break;
+      }
+    },
+    render(Lo, Ro, len){
+      for (const n of tracks) if (n.inst.sync) n.inst.sync();
+      for (const n of fx) if (n.inst.sync) n.inst.sync();
+      strips();
+      const master = g.vol*g.vol*1.2, retG = g.ret*g.ret/0.5625, md = g.drive;
+      const T = tracks.length, F = fx.length;
+      for (let i=0; i<len; i++){
+        if (playing){ count -= 1; if (count <= 0) tick(); }
+        let cl = 0, cr = 0, bl = 0, br = 0;
+        for (let t=0; t<T; t++){
+          const n = tracks[t]; let s = n.inst.tick();
+          n.gain += (n.tg - n.gain)*0.003;
+          if (n.fm){ n.rf.run(s); s = n.fm === 1 ? n.rf.lp : n.rf.hp; }
+          s *= n.gain; const x = n.snd, L = s*n.pl, R = s*n.pr;
+          cl += L*(1 - x); cr += R*(1 - x); bl += L*x; br += R*x;
+        }
+        bus.l = bl; bus.r = br;
+        for (let f=0; f<F; f++) fx[f].inst.process(bus);
+        Lo[i] = Math.tanh((cl + bus.l*retG)*master*md);
+        if (Ro) Ro[i] = Math.tanh((cr + bus.r*retG)*master*md);
+      }
+    }
+  };
+}

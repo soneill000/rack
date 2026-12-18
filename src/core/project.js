@@ -1,0 +1,37 @@
+// A project (v3): everything needed to rebuild a rack's sound and patterns.
+// { v:3, rack, bpm, skin, mode:'pattern'|'song', g:{vol,swing,ret,drive},
+//   tracks:[{ id, type, name, params, cur, pats:[8], ext? }], fx:[{ id, type, params }],
+//   chain:[{ p:{ [trackId]: patternIndex | -1 }, bars }] }
+import { MODULES, MIX_DEF } from '../modules/meta.js';
+import { FX } from '../fx/meta.js';
+
+export const clone = o => JSON.parse(JSON.stringify(o));
+
+// a fresh track of a module type, with defaults and empty patterns
+export function newTrack(type, id, name, params = {}){
+  const m = MODULES[type];
+  const t = { id, type, name, params:{ ...m.defaults(), ...MIX_DEF, ...params }, cur:0, pats:Array.from({length:8}, () => m.emptyPattern()) };
+  if (m.ext) t.ext = m.ext();
+  return t;
+}
+export function newFx(type, id, params = {}){ return { id, type, params:{ ...FX[type].defaults, ...params } }; }
+
+// defaults a control resets to on double-click
+export const trackDefaults = t => ({ ...MODULES[t.type].defaults(), ...MIX_DEF });
+export const fxDefaults = f => FX[f.type].defaults;
+
+// fill anything missing from an older or partial save
+export function normalize(p, rack){
+  p.g = { vol:.75, swing:0, ret:.75, drive:.75, ...(p.g || {}) };
+  for (const t of p.tracks){
+    const m = MODULES[t.type]; if (!m) continue;
+    t.params = { ...m.defaults(), ...MIX_DEF, ...t.params };
+    while (t.pats.length < 8) t.pats.push(m.emptyPattern());
+    if (m.ext) t.ext = { ...m.ext(), ...(t.ext || {}) };
+    t.cur = Math.min(7, Math.max(0, t.cur | 0));
+  }
+  for (const f of p.fx) f.params = { ...FX[f.type].defaults, ...f.params };
+  p.mode = p.mode === 'song' ? 'song' : 'pattern';
+  p.skin = p.skin || rack.defaultSkin;
+  return p;
+}

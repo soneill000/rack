@@ -1,0 +1,269 @@
+// The rack application: storage, audio, transport, song chain and panels, for any rack template.
+import { $, btn, makeControls } from './controls.js';
+import { PANELS } from '../modules/ui.js';
+import { MODULES } from '../modules/meta.js';
+import { FX } from '../fx/meta.js';
+import { trackDefaults, fxDefaults, clone } from '../core/project.js';
+import { projectMessages, sectionPat } from '../core/messages.js';
+import { makeHost } from '../engine/host.js';
+import { registry } from '../engine/registry.js';
+
+export function startApp(rack, workletSrc){
+  const hot = window.claude && window.claude.hot;
+  let S = rack.make();
+
+  // ----- storage -----
+  function load(data){
+    try {
+      let raw = data;
+      if (!raw) raw = JSON.parse(localStorage.getItem(rack.storageKey) || 'null');
+      if (!raw && rack.legacyStorageKey) raw = JSON.parse(localStorage.getItem(rack.legacyStorageKey) || 'null');
+      const p = rack.migrate(raw); if (p) S = p;
+    } catch (e) {}
+  }
+  let saveT = 0;
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(rack.storageKey, JSON.stringify(S)); } catch (e) {} }, 400); };
+
+  // ----- audio -----
+  let ctx = null, node = null, eng = null, analyser = null, playing = false;
+  const tapes = new Map();   // track id -> { data, name }
+  function send(m, tr){ if (node && node.port) node.port.postMessage(m, tr || []); else if (eng) eng.handle(m); }
+  function pushTapes(){ for (const [id, tp] of tapes){ const c = new Float32Array(tp.data); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]); } }
+  function pushAll(){
+    // rebuild the engine's tracks and effects from the project
+    send({t:'reset'}); if (playing) send({t:'play'});
+    projectMessages(S, sectionPat(S, null)).forEach(m => send(m));
+    pushTapes(); applyPatterns(true);
+  }
+  async function boot(){
+    if (ctx){ if (ctx.state !== 'running') await ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC({ latencyHint:'interactive' });
+    try {
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSrc], {type:'application/javascript'})));
+      node = new AudioWorkletNode(ctx, 'rack', { numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[2] });
+      node.port.onmessage = ev => onEngine(ev.data);
+    } catch (err) {
+      eng = makeHost(ctx.sampleRate, onEngine, registry);
+      node = ctx.createScriptProcessor(2048, 0, 2);
+      node.onaudioprocess = ev => eng.render(ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1), ev.outputBuffer.length);
+    }
+    analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+    node.connect(analyser); analyser.connect(ctx.destination);
+    pushAll();
+    if (ctx.state !== 'running') await ctx.resume();
+    drawScope();
+  }
+  async function loadTape(id, file){
+    await boot(); const au = await ctx.decodeAudioData(await file.arrayBuffer()); const n = au.length, mono = new Float32Array(n);
+    for (let c=0; c<au.numberOfChannels; c++){ const ch = au.getChannelData(c); for (let i=0; i<n; i++) mono[i] += ch[i]/au.numberOfChannels; }
+    tapes.set(id, { data:mono, name:file.name }); const c = new Float32Array(mono); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]);
+  }
+  function onEngine(m){ if (m.t === 's') onStep(m.s); }
+  let playBtn;
+  async function togglePlay(){
+    await boot();
+    playing = !playing;
+    if (playing){ Object.assign(song, { ci:0, bars:0, started:false, queued:false }); if (S.mode === 'song') followEntry(); applyPatterns(true); send({t:'play'}); } else send({t:'stop'});
+    playBtn.setAttribute('aria-pressed', playing); playBtn.textContent = playing ? 'Stop' : 'Play';
+    markChain();
+  }
+
+  // ----- patterns and song chain -----
+  const song = { ci:0, bars:0, started:false, queued:false, next:0, sel:0 };
+  const track = id => S.tracks.find(t => t.id === id);
+  const curPat = t => t.pats[t.cur];
+  const entry = () => S.mode === 'song' && S.chain.length ? S.chain[Math.min(song.ci, S.chain.length - 1)] : null;
+  function sendSection(e, now){ const of = sectionPat(S, e); for (const t of S.tracks) send({t:'pat', id:t.id, data:of(t), now}); }
+  function applyPatterns(now){ sendSection(entry(), now); }
+  function commit(t){
+    if (S.mode === 'song'){ const e = S.chain[song.ci]; if (e && e.p[t.id] === t.cur) send({t:'pat', id:t.id, data:curPat(t), now:true}); }
+    else send({t:'pat', id:t.id, data:curPat(t), now:true});
+    save();
+  }
+  function onStep(s){
+    setNow(s);
+    if (s < 0 || S.mode !== 'song' || !S.chain.length) return;
+    if (s === 0){ if (song.started){ song.bars++; if (song.queued){ song.ci = song.next; song.bars = 0; song.queued = false; followEntry(); } } else song.started = true; }
+    if (s === 8 && !song.queued){ const e = S.chain[song.ci]; if (e && song.bars + 1 >= e.bars){ song.next = (song.ci + 1) % S.chain.length; sendSection(S.chain[song.next], false); song.queued = true; } }
+  }
+  function followEntry(){ const e = S.chain[song.ci]; if (e) for (const t of S.tracks){ const ix = e.p[t.id] ?? -1; if (ix >= 0) t.cur = ix; } redrawAll(); markChain(); }
+
+  // ----- controls -----
+  const C = makeControls({ send, save });
+  const G = { id:'g', get params(){ return S.g; }, defaults:{ vol:.75, swing:0, ret:.75, drive:.75 } };
+  const target = x => ({ id:x.id, params:x.params, defaults:(x.type in FX) ? fxDefaults(x) : trackDefaults(x) });
+
+  // ----- running light -----
+  let nowEls = [], nowAt = -1;
+  function setNow(s){
+    if (nowAt >= 0 && nowEls[nowAt]) for (const e of nowEls[nowAt]) e.classList.remove('now');
+    nowAt = s; if (s >= 0 && nowEls[s]) for (const e of nowEls[s]) e.classList.add('now');
+  }
+
+  // ----- track panels -----
+  let redraw = new Map();
+  const redrawAll = () => redraw.forEach(f => f());
+  const rot = (a, dir) => { if (dir > 0) a.unshift(a.pop()); else a.push(a.shift()); };
+  function strip(tg){
+    const s = $('div', 'strip');
+    s.append(C.knob(tg, 'mix.lvl', 'Level'), C.knob(tg, 'mix.pan', 'Pan'), C.knob(tg, 'mix.flt', 'LP · HP'), C.knob(tg, 'mix.snd', 'FX send'));
+    const sw = $('div', 'sw'); sw.append(C.toggle(tg, 'mix.mute', 'Mute'), C.toggle(tg, 'mix.solo', 'Solo', 'solo')); s.append(sw);
+    return s;
+  }
+  function trackPanel(t){
+    const view = (rack.panels && rack.panels[t.id]) || {}, ui = PANELS[t.type], tg = target(t);
+    const el = $('section', 'panel mod' + (view.cls ? ' ' + view.cls : '')); el.dataset.track = t.id;
+    const pctx = {
+      track:t, view,
+      knob:(k, l, h) => C.knob(tg, k, l, h), toggle:(k, l, c) => C.toggle(tg, k, l, c), picker:(k, l, o, a, w) => C.picker(tg, k, l, o, a, w),
+      apply: obj => C.apply(tg, obj), send: m => send({t:'msg', id:t.id, m}), boot, playing: () => playing,
+      pat: () => curPat(t), commit: () => commit(t), save, led:(i, e) => nowEls[i].push(e),
+      tape: () => tapes.get(t.id), loadTape: f => loadTape(t.id, f)
+    };
+    const built = ui.panel(pctx);
+    // head: number, name, sub-title, module extras, pattern slots, shift/clear
+    const h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', view.no || ''), $('h2', '', t.name), $('i', '', view.sub || '')); h.append(pl);
+    if (built.headExtras) h.append(...built.headExtras);
+    const pats = $('div', 'pats'); pats.append($('span', 'lab', 'Pattern')); const bs = [];
+    for (let i=0; i<8; i++){ const b = btn('pat', String(i + 1), () => { t.cur = i; if (S.mode !== 'song') send({t:'pat', id:t.id, data:curPat(t), now:false}); save(); draw(); });
+      b.id = 'pat-' + t.id + '-' + i; b.setAttribute('aria-label', t.name + ' pattern ' + (i + 1)); bs.push(b); pats.append(b); }
+    h.append(pats);
+    const shift = dir => { const q = curPat(t); for (const k of Object.keys(q)){ const a = q[k]; if (Array.isArray(a[0])) a.forEach(x => rot(x, dir)); else rot(a, dir); } };
+    for (const [label, fn, aria] of [['◀', () => shift(-1), 'Shift pattern left'], ['▶', () => shift(1), 'Shift pattern right'], ['Clear', () => { t.pats[t.cur] = MODULES[t.type].emptyPattern(); }]]){
+      const b = btn('btn', label, () => { fn(); commit(t); draw(); }); if (aria) b.setAttribute('aria-label', aria); h.append(b); }
+    const main = $('div', 'main'); main.append(...built.main);
+    const body = $('div', 'body'); body.append(main, strip(tg));
+    el.append(h, body);
+    function draw(){ bs.forEach((b, i) => b.setAttribute('aria-pressed', i === t.cur)); built.draw(); }
+    redraw.set(t.id, draw); draw();
+    if (built.redrawBay) bayDraws.push(built.redrawBay);
+    return el;
+  }
+  let bayDraws = [];
+
+  // ----- song chain -----
+  let markChain = () => {};
+  function songPanel(){
+    const v = rack.song;
+    const el = $('section', 'panel mod ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', v.no), $('h2', '', v.name), $('i', '', v.sub));
+    const modeB = btn('btn', '', () => { S.mode = S.mode === 'song' ? 'pattern' : 'song'; Object.assign(song, { ci:0, bars:0, started:false, queued:false }); if (S.mode === 'song') followEntry(); applyPatterns(!playing); showMode(); save(); });
+    modeB.id = 'mode';
+    const showMode = () => { modeB.textContent = S.mode === 'song' ? 'Playing: song chain' : 'Playing: patterns'; modeB.setAttribute('aria-pressed', S.mode === 'song'); };
+    const stF = $('label', 'readout'), stSel = $('select'); stSel.id = 'starter'; stSel.style.width = '250px';
+    rack.starters.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; stSel.append(o); });
+    stF.append(stSel, $('span', '', 'Starter'));
+    let arm = 0; const stB = btn('btn', 'Load starter', () => {
+      if (!arm){ stB.textContent = 'Replace everything?'; arm = setTimeout(() => { arm = 0; stB.textContent = 'Load starter'; }, 3500); return; }
+      clearTimeout(arm); arm = 0; stB.textContent = 'Load starter';
+      const skin = S.skin, bays = Object.fromEntries(S.tracks.filter(t => t.ext).map(t => [t.id, t.ext.bay]));
+      const val = stSel.value; S = rack.make(val); S.skin = skin; for (const t of S.tracks) if (t.ext && t.id in bays) t.ext.bay = bays[t.id];
+      Object.assign(song, { ci:0, sel:0, bars:0, started:false, queued:false }); build(); pushAll(); save(); document.getElementById('starter').value = val; });
+    stB.id = 'load-starter';
+    h.append(pl, stF, stB, modeB);
+    const chain = $('div', 'chain'), tools = $('div', 'ctools');
+    const structural = fn => () => { fn(); save(); drawChain(); };
+    tools.append(
+      btn('btn', 'Add from current', structural(() => { S.chain.splice(song.sel + 1, 0, { p:Object.fromEntries(S.tracks.map(t => [t.id, t.params['mix.mute'] ? -1 : t.cur])), bars:4 }); song.sel++; })),
+      btn('btn', 'Duplicate', structural(() => { const e = S.chain[song.sel]; if (e){ S.chain.splice(song.sel + 1, 0, clone(e)); song.sel++; } })),
+      btn('btn', 'Move left', structural(() => { const i = song.sel; if (i > 0){ [S.chain[i-1], S.chain[i]] = [S.chain[i], S.chain[i-1]]; song.sel--; } })),
+      btn('btn', 'Move right', structural(() => { const i = song.sel; if (i < S.chain.length - 1){ [S.chain[i+1], S.chain[i]] = [S.chain[i], S.chain[i+1]]; song.sel++; } })),
+      btn('btn', 'Remove', structural(() => { if (S.chain.length > 1){ S.chain.splice(song.sel, 1); song.sel = Math.min(song.sel, S.chain.length - 1); if (song.ci >= S.chain.length) song.ci = 0; } })),
+      $('span', 'lab', 'Click a row to cycle its pattern; – silences it for that section.'));
+    function drawChain(){
+      chain.textContent = '';
+      S.chain.forEach((e, i) => {
+        const box = $('div', 'entry');
+        box.append(btn('num', String(i + 1).padStart(2, '0'), () => { song.sel = i; for (const t of S.tracks){ const ix = e.p[t.id] ?? -1; if (ix >= 0) t.cur = ix; } if (S.mode !== 'song') applyPatterns(false); redrawAll(); drawChain(); }));
+        for (const t of S.tracks){
+          const ix = e.p[t.id] ?? -1, short = (rack.panels[t.id] || {}).short || t.name;
+          const b = btn('ep' + (ix < 0 ? ' off' : ''), short + ' ' + (ix < 0 ? '–' : ix + 1), () => {
+            e.p[t.id] = ix >= 7 ? -1 : ix + 1; save(); drawChain();
+            if (S.mode === 'song' && i === song.ci) send({t:'pat', id:t.id, data:sectionPat(S, e)(t), now:false}); });
+          b.setAttribute('aria-label', 'Section ' + (i + 1) + ' ' + t.name + ': ' + (ix < 0 ? 'silent' : 'pattern ' + (ix + 1))); box.append(b);
+        }
+        const bars = $('div', 'bars'); bars.append(btn('', '−', () => { e.bars = Math.max(1, e.bars - 1); save(); drawChain(); }), $('span', '', e.bars + ' bar' + (e.bars > 1 ? 's' : '')), btn('', '+', () => { e.bars = Math.min(64, e.bars + 1); save(); drawChain(); }));
+        box.append(bars); chain.append(box);
+      });
+      markChain();
+    }
+    markChain = () => { [...chain.children].forEach((b, i) => { b.classList.toggle('cur', playing && S.mode === 'song' && i === song.ci); b.classList.toggle('sel', i === song.sel); }); };
+    el.append(h, chain, tools); showMode(); drawChain();
+    return el;
+  }
+
+  // ----- effects bus: one box per effect, built from the effect's control list -----
+  function fxPanel(){
+    const v = rack.fxPanel;
+    const el = $('section', 'panel mod ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', v.no), $('h2', '', v.name), $('i', '', v.sub));
+    const rst = btn('btn', 'Reset effects', () => { for (const f of S.fx) C.apply(target(f), fxDefaults(f)); C.apply(G, { ret:G.defaults.ret }); });
+    h.append(pl, rst);
+    const body = $('div', 'fxbody');
+    for (const f of S.fx){
+      const def = FX[f.type], tg = target(f), b = $('div', 'fxbox'), r = $('div', 'grp');
+      b.dataset.fx = f.id; b.append($('span', 'lab', def.label));
+      for (const [k, label, kind, opts] of def.controls)
+        r.append(kind === 't' ? C.toggle(tg, k, label, 'btn') : kind === 'p' ? C.picker(tg, k, label, opts) : C.knob(tg, k, label, kind === 'hot'));
+      b.append(r); body.append(b);
+    }
+    const out = $('div', 'fxbox'), r = $('div', 'grp'); out.append($('span', 'lab', 'Out')); r.append(C.knob(G, 'ret', 'Return')); out.append(r); body.append(out);
+    el.append(h, body);
+    return el;
+  }
+
+  // ----- rail -----
+  let scope;
+  function applySkin(){ const r = document.documentElement; if (S.skin && S.skin !== rack.defaultSkin) r.dataset.skin = S.skin; else delete r.dataset.skin; }
+  function rail(){
+    const r = $('header', 'panel rail ' + (rack.rail.cls || ''));
+    const mark = $('div', 'mark'); mark.append($('b', '', rack.title), $('small', '', rack.tagline));
+    playBtn = btn('play', playing ? 'Stop' : 'Play', togglePlay); playBtn.id = 'play'; playBtn.setAttribute('aria-pressed', playing);
+    const [lo, hi] = rack.tempo;
+    const tempo = $('label', 'readout'), bpm = $('input'); bpm.type = 'number'; bpm.id = 'bpm'; bpm.min = lo; bpm.max = hi; bpm.value = S.bpm;
+    bpm.addEventListener('change', () => { S.bpm = Math.min(hi, Math.max(lo, Math.round(+bpm.value || 120))); bpm.value = S.bpm; send({t:'bpm', v:S.bpm}); save(); });
+    tempo.append(bpm, $('span', '', 'Tempo'));
+    scope = $('canvas'); scope.id = 'scope'; scope.width = 300; scope.height = 96; scope.setAttribute('aria-label', 'Output waveform');
+    const g1 = $('div', 'grp'); g1.append(playBtn, tempo, C.knob(G, 'swing', 'Swing'));
+    const g2 = $('div', 'grp'); g2.append(scope, C.knob(G, 'vol', 'Master'));
+    const sk = $('label', 'readout'), skSel = $('select'); skSel.id = 'skin';
+    rack.skins.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; skSel.append(o); });
+    skSel.value = S.skin; skSel.addEventListener('change', () => { S.skin = skSel.value; applySkin(); save(); bayDraws.forEach(f => f()); });
+    sk.append(skSel, $('span', '', 'Skin')); g2.append(sk);
+    let armed = 0; const reset = btn('btn', 'Reset', () => {
+      if (!armed){ reset.textContent = 'Erase all?'; armed = setTimeout(() => { armed = 0; reset.textContent = 'Reset'; }, 3000); return; }
+      clearTimeout(armed); armed = 0; const skin = S.skin; S = rack.make(); S.skin = skin; build(); pushAll(); save(); });
+    reset.id = 'reset';
+    r.append(mark, g1, g2, reset);
+    return r;
+  }
+  let scopeRun = false;
+  function drawScope(){
+    if (scopeRun) return; scopeRun = true;
+    const buf = new Float32Array(512);
+    (function loop(){
+      requestAnimationFrame(loop); if (!scope || !scope.isConnected) return;
+      const c = scope.getContext('2d'); analyser.getFloatTimeDomainData(buf);
+      c.clearRect(0, 0, scope.width, scope.height); c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--glassink').trim(); c.lineWidth = 2; c.beginPath();
+      for (let i=0; i<buf.length; i++){ const x = i/(buf.length - 1)*scope.width, y = (0.5 - buf[i]*0.48)*scope.height; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+      c.stroke();
+    })();
+  }
+
+  function build(){
+    const root = document.getElementById('rack'); root.textContent = '';
+    nowEls = Array.from({length:16}, () => []); nowAt = -1; redraw = new Map(); bayDraws = []; C.reset();
+    applySkin();
+    root.append(rail(), songPanel(), fxPanel(), ...S.tracks.map(trackPanel));
+    const hint = $('p', 'hint'); hint.innerHTML = rack.hint; root.append(hint);
+  }
+  function start(data){
+    load(data && data.S);
+    build();
+    document.addEventListener('keydown', e => { if (e.code !== 'Space' || e.target.matches('input,select,textarea')) return; e.preventDefault(); togglePlay(); });
+    window.addEventListener('resize', () => bayDraws.forEach(f => f()));
+    if (hot && hot.snapshot) hot.snapshot(() => ({ S }));
+  }
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+  // exposed for tests and the console
+  window.rack = { get project(){ return S; }, send, boot };
+}
