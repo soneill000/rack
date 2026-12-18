@@ -4,7 +4,7 @@ import { $, btn } from './controls.js';
 import { FX } from '../fx/meta.js';
 
 export function arrangePanel(api){
-  const { rack } = api, S = () => api.S;
+  const S = () => api.S;
   const el = $('section', 'panel mod marr'), h = $('div', 'head'), pl = $('div', 'plate');
   pl.append($('span', 'no', 'PL'), $('h2', '', 'Playlist'), $('i', '', 'patterns laid out bar by bar · loop · automation'));
   const arr = () => { if (!S().arr) S().arr = api.newArr(); return S().arr; };

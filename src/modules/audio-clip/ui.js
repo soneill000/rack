@@ -7,7 +7,7 @@ export default {
   panel(ctx){
     const t = ctx.track, app = ctx.app;
     const lab = $('span', 'lab', '');
-    const show = () => { const tp = ctx.tape(); lab.textContent = tp ? tp.name + ' · ' + (tp.data.length/app.ctx().sampleRate).toFixed(1) + ' s' : 'No audio yet: load a file or record. (Audio is kept while the page is open; it is not saved inside the project yet.)'; };
+    const show = () => { const tp = ctx.tape(); lab.textContent = tp ? tp.name + ' · ' + (tp.data.length/app.ctx().sampleRate).toFixed(1) + ' s' : 'No audio yet: load a file or record.'; };
     const knobs = $('div', 'knobs');
     knobs.append(ctx.knob('gain', 'Gain', true), ctx.knob('pitch', 'Pitch'), ctx.knob('start', 'Start'), ctx.toggle('retrig', 'Retrigger', 'btn'));
     const fl = $('label', 'btn fileb'), inp = $('input'); inp.type = 'file'; inp.accept = 'audio/*'; inp.id = 'audio-' + t.id; fl.append('Load audio', inp);

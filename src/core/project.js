@@ -24,6 +24,7 @@ export const fxDefaults = f => FX[f.type].defaults;
 
 // fill anything missing from an older or partial save
 export function normalize(p, rack){
+  if (!p.uid) p.uid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   p.g = { vol:.75, swing:0, ret:.75, drive:.75, ...(p.g || {}) };
   for (const t of p.tracks){
     const m = MODULES[t.type]; if (!m) continue;

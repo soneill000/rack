@@ -9,24 +9,44 @@ import { makeConductor, barPat } from '../core/conductor.js';
 import { arrangePanel } from './arrange.js';
 import { filePanel } from './files.js';
 import { makeMidi } from './midi.js';
+import { putClip, delClip, allClips } from './audiostore.js';
 import { makeHost } from '../engine/host.js';
 import { registry } from '../engine/registry.js';
 
-export function startApp(rack, workletSrc){
+export function startApp(racks, workletSrc, opts = {}){
+  if (!Array.isArray(racks)) racks = [racks];
+  const RACKS = Object.fromEntries(racks.map(r => [r.id, r]));
+  const pageId = opts.page || racks.map(r => r.id).join('+');
   const hot = window.claude && window.claude.hot;
-  let S = rack.make();
+  let S = racks[0].make();
+  const R = () => RACKS[S.rack] || racks[0];
 
-  // ----- storage -----
+  // ----- storage: each rack (built-in or one of yours) keeps its own project in a slot -----
+  const MINE = 'rack.mine', CUR = 'rack.current.' + pageId;
+  const ls = { get(k){ try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }, set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+  const slotKey = slot => RACKS[slot] ? RACKS[slot].storageKey : 'rack.slot.' + slot;
+  const mine = () => (ls.get(MINE) || []).filter(m => RACKS[m.rack]);
+  function migrate(raw){
+    if (!raw) return null;
+    if (raw.rack && RACKS[raw.rack]) return RACKS[raw.rack].migrate(raw);
+    for (const r of racks){ const p = r.migrate(raw); if (p) return p; }
+    return null;
+  }
+  function readSlot(slot){
+    let raw = ls.get(slotKey(slot));
+    if (!raw && RACKS[slot] && RACKS[slot].legacyStorageKey) raw = ls.get(RACKS[slot].legacyStorageKey);
+    const p = migrate(raw); if (p) p.slot = slot; return p;
+  }
   function load(data){
-    try {
-      let raw = data;
-      if (!raw) raw = JSON.parse(localStorage.getItem(rack.storageKey) || 'null');
-      if (!raw && rack.legacyStorageKey) raw = JSON.parse(localStorage.getItem(rack.legacyStorageKey) || 'null');
-      const p = rack.migrate(raw); if (p) S = p;
-    } catch (e) {}
+    const p = data ? migrate(data) : null;
+    if (p){ S = p; return; }
+    const slot = ls.get(CUR) || racks[0].id;
+    S = readSlot(slot) || (RACKS[slot] ? RACKS[slot].make() : racks[0].make());
+    S.slot = S.slot || slot;
   }
   let saveT = 0;
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(rack.storageKey, JSON.stringify(S)); } catch (e) {} }, 400); };
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { ls.set(slotKey(S.slot || S.rack), S); ls.set(CUR, S.slot || S.rack); }, 400); };
+  const saveNow = () => { clearTimeout(saveT); ls.set(slotKey(S.slot || S.rack), S); ls.set(CUR, S.slot || S.rack); };
 
   // ----- audio -----
   let ctx = null, node = null, eng = null, analyser = null, playing = false;
@@ -61,7 +81,13 @@ export function startApp(rack, workletSrc){
   async function loadTape(id, file){
     await boot(); const au = await ctx.decodeAudioData(await file.arrayBuffer()); const n = au.length, mono = new Float32Array(n);
     for (let c=0; c<au.numberOfChannels; c++){ const ch = au.getChannelData(c); for (let i=0; i<n; i++) mono[i] += ch[i]/au.numberOfChannels; }
-    tapes.set(id, { data:mono, name:file.name }); const c = new Float32Array(mono); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]);
+    tapes.set(id, { data:mono, name:file.name }); putClip(S.uid, id, tapes.get(id)); const c = new Float32Array(mono); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]);
+  }
+  function sendClip(id){ const tp = tapes.get(id); if (!tp) return; const c = new Float32Array(tp.data); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]); }
+  async function restoreAudio(){
+    const uid = S.uid, got = await allClips(uid); if (uid !== S.uid) return;
+    for (const [id, c] of got) if (!tapes.has(id) && S.tracks.some(t => t.id === id)){ tapes.set(id, c); sendClip(id); }
+    if (got.length) build();
   }
   function onEngine(m){ if (m.t === 's') onStep(m.s); }
   let playBtn;
@@ -157,9 +183,9 @@ export function startApp(rack, workletSrc){
   let bayDraws = [];
 
   // ----- building the rack: add, remove, reorder, duplicate, restyle -----
-  const lookFor = t => (t.view && t.view.cls) || (rack.panels[t.id] || {}).cls || (rack.lookFor || {})[t.type] || '';
+  const lookFor = t => (t.view && t.view.cls) || (R().panels[t.id] || {}).cls || (R().lookFor || {})[t.type] || '';
   function viewOf(t){
-    const base = rack.panels[t.id] || {}, m = MODULES[t.type], i = S.tracks.indexOf(t);
+    const base = R().panels[t.id] || {}, m = MODULES[t.type], i = S.tracks.indexOf(t);
     return { ...base, cls:lookFor(t), no:String(i + 1).padStart(2, '0'), sub:base.sub || m.label, short:(t.view && t.view.short) || base.short || m.short };
   }
   const uid = base => { let n = 1, id = base; const has = id => S.tracks.some(t => t.id === id) || S.fx.some(f => f.id === id); while (has(id)) id = base + '-' + (++n); return id; };
@@ -167,7 +193,7 @@ export function startApp(rack, workletSrc){
   function structural(){ build(); save(); }
   function addTrack(type, after){
     const m = MODULES[type], n = S.tracks.filter(t => t.type === type).length;
-    const t = newTrack(type, uid(type), m.name + (n ? ' ' + (n + 1) : '')); t.view = { cls:(rack.lookFor || {})[type] || '' };
+    const t = newTrack(type, uid(type), m.name + (n ? ' ' + (n + 1) : '')); t.view = { cls:(R().lookFor || {})[type] || '' };
     const at = after == null ? S.tracks.length : after + 1; S.tracks.splice(at, 0, t);
     sendTrack(t, at); structural(); return t;
   }
@@ -180,10 +206,11 @@ export function startApp(rack, workletSrc){
     const i = S.tracks.indexOf(t), c = clone(t); c.id = uid(t.type); c.name = (t.name + ' 2').slice(0, 24); c.view = { ...(t.view || {}), cls:lookFor(t) };
     S.tracks.splice(i + 1, 0, c); for (const e of S.chain) e.p[c.id] = e.p[t.id] ?? -1;
     if (S.arr && S.arr.cells[t.id]) S.arr.cells[c.id] = S.arr.cells[t.id].slice();
+    const tp = tapes.get(t.id); if (tp){ tapes.set(c.id, tp); putClip(S.uid, c.id, tp); sendClip(c.id); }
     sendTrack(c, i + 1); structural();
   }
   function removeTrack(t){
-    S.tracks.splice(S.tracks.indexOf(t), 1); for (const e of S.chain) delete e.p[t.id]; tapes.delete(t.id);
+    S.tracks.splice(S.tracks.indexOf(t), 1); for (const e of S.chain) delete e.p[t.id]; tapes.delete(t.id); delClip(S.uid, t.id);
     if (S.arr){ delete S.arr.cells[t.id]; S.arr.auto = S.arr.auto.filter(l => l.id !== t.id); }
     send({t:'remove', id:t.id}); structural();
   }
@@ -191,9 +218,9 @@ export function startApp(rack, workletSrc){
   function armed(label, fn){ let a = 0; const b = btn('btn', label, () => { if (!a){ b.textContent = 'Sure?'; a = setTimeout(() => { a = 0; b.textContent = label; }, 3000); return; } clearTimeout(a); fn(); }); return b; }
   function trackTools(t, view){
     const w = $('div', 'ttools');
-    if (rack.looks && rack.looks.length){
+    if (R().looks && R().looks.length){
       const f = $('label', 'readout look'), sel = $('select'); sel.id = 'look-' + t.id;
-      rack.looks.forEach(([v, txt]) => { const o = $('option', '', txt); o.value = v; sel.append(o); }); sel.value = view.cls;
+      R().looks.forEach(([v, txt]) => { const o = $('option', '', txt); o.value = v; sel.append(o); }); sel.value = view.cls;
       sel.addEventListener('change', () => { t.view = { ...(t.view || {}), cls:sel.value }; structural(); });
       f.append(sel, $('span', '', 'Look')); w.append(f);
     }
@@ -225,20 +252,20 @@ export function startApp(rack, workletSrc){
   const newArr = () => ({ bars:16, loop:null, cells:{}, auto:[] });
   let markChain = () => {}, drawChainSoon = () => {};
   function songPanel(){
-    const v = rack.song;
+    const v = R().song;
     const el = $('section', 'panel mod ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', v.no), $('h2', '', v.name), $('i', '', v.sub));
     const modeB = btn('btn', '', () => { setMode(S.mode === 'pattern' ? 'song' : S.mode === 'song' ? 'arrange' : 'pattern'); });
     modeB.id = 'mode';
     const showMode = () => { modeB.textContent = 'Playing: ' + ({ pattern:'patterns', song:'song chain', arrange:'playlist' })[S.mode]; modeB.setAttribute('aria-pressed', S.mode !== 'pattern'); };
     showModeFns.push(showMode);
     const stF = $('label', 'readout'), stSel = $('select'); stSel.id = 'starter'; stSel.style.width = '250px';
-    rack.starters.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; stSel.append(o); });
+    R().starters.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; stSel.append(o); });
     stF.append(stSel, $('span', '', 'Starter'));
     let arm = 0; const stB = btn('btn', 'Load starter', () => {
       if (!arm){ stB.textContent = 'Replace everything?'; arm = setTimeout(() => { arm = 0; stB.textContent = 'Load starter'; }, 3500); return; }
       clearTimeout(arm); arm = 0; stB.textContent = 'Load starter';
       const skin = S.skin, bays = Object.fromEntries(S.tracks.filter(t => t.ext).map(t => [t.id, t.ext.bay]));
-      const val = stSel.value; S = rack.make(val); S.skin = skin; for (const t of S.tracks) if (t.ext && t.id in bays) t.ext.bay = bays[t.id];
+      const val = stSel.value, keep = { slot:S.slot, uid:S.uid, title:S.title }; S = R().make(val); Object.assign(S, keep); S.skin = skin; for (const t of S.tracks) if (t.ext && t.id in bays) t.ext.bay = bays[t.id];
       Object.assign(song, { ci:0, sel:0, bars:0, started:false, queued:false }); build(); pushAll(); save(); document.getElementById('starter').value = val; });
     stB.id = 'load-starter';
     h.append(pl, stF, stB, modeB);
@@ -277,7 +304,7 @@ export function startApp(rack, workletSrc){
 
   // ----- effects bus: one box per effect, built from the effect's control list -----
   function fxPanel(){
-    const v = rack.fxPanel;
+    const v = R().fxPanel;
     const el = $('section', 'panel mod ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', v.no), $('h2', '', v.name), $('i', '', v.sub));
     const rst = btn('btn', 'Reset effects', () => { for (const f of S.fx) C.apply(target(f), fxDefaults(f)); C.apply(G, { ret:G.defaults.ret }); });
     const af = $('label', 'readout'), asel = $('select'); asel.id = 'add-fx';
@@ -304,12 +331,12 @@ export function startApp(rack, workletSrc){
 
   // ----- rail -----
   let scope;
-  function applySkin(){ const r = document.documentElement; if (S.skin && S.skin !== rack.defaultSkin) r.dataset.skin = S.skin; else delete r.dataset.skin; }
+  function applySkin(){ const r = document.documentElement; r.dataset.rack = R().id; if (S.skin && S.skin !== R().defaultSkin) r.dataset.skin = S.skin; else delete r.dataset.skin; }
   function rail(){
-    const r = $('header', 'panel rail ' + (rack.rail.cls || ''));
-    const mark = $('div', 'mark'); mark.append($('b', '', rack.title), $('small', '', rack.tagline));
+    const r = $('header', 'panel rail ' + (R().rail.cls || ''));
+    const mark = $('div', 'mark'); mark.append($('b', '', S.title || R().title), $('small', '', R().tagline));
     playBtn = btn('play', playing ? 'Stop' : 'Play', togglePlay); playBtn.id = 'play'; playBtn.setAttribute('aria-pressed', playing);
-    const [lo, hi] = rack.tempo;
+    const [lo, hi] = R().tempo;
     const tempo = $('label', 'readout'), bpm = $('input'); bpm.type = 'number'; bpm.id = 'bpm'; bpm.min = lo; bpm.max = hi; bpm.value = S.bpm;
     bpm.addEventListener('change', () => { S.bpm = Math.min(hi, Math.max(lo, Math.round(+bpm.value || 120))); bpm.value = S.bpm; send({t:'bpm', v:S.bpm}); save(); });
     tempo.append(bpm, $('span', '', 'Tempo'));
@@ -317,15 +344,60 @@ export function startApp(rack, workletSrc){
     const g1 = $('div', 'grp'); g1.append(playBtn, tempo, C.knob(G, 'swing', 'Swing'));
     const g2 = $('div', 'grp'); g2.append(scope, C.knob(G, 'vol', 'Master'));
     const sk = $('label', 'readout'), skSel = $('select'); skSel.id = 'skin';
-    rack.skins.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; skSel.append(o); });
+    R().skins.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; skSel.append(o); });
     skSel.value = S.skin; skSel.addEventListener('change', () => { S.skin = skSel.value; applySkin(); save(); bayDraws.forEach(f => f()); });
     sk.append(skSel, $('span', '', 'Skin')); g2.append(sk);
     let armed = 0; const reset = btn('btn', 'Reset', () => {
       if (!armed){ reset.textContent = 'Erase all?'; armed = setTimeout(() => { armed = 0; reset.textContent = 'Reset'; }, 3000); return; }
-      clearTimeout(armed); armed = 0; const skin = S.skin; S = rack.make(); S.skin = skin; build(); pushAll(); save(); });
+      clearTimeout(armed); armed = 0; const skin = S.skin, keep = { slot:S.slot, uid:S.uid, title:S.title }; S = R().make(); Object.assign(S, keep); S.skin = skin; build(); pushAll(); save(); });
     reset.id = 'reset';
-    r.append(mark, g1, g2, reset);
+    r.append(mark, g1, g2, reset, rackPicker());
     return r;
+  }
+  // ----- rack picker: switch racks, start an empty one, save the current one as your own -----
+  async function switchSlot(slot, make){
+    saveNow();
+    const p = make ? make() : (readSlot(slot) || RACKS[slot].make()); p.slot = slot;
+    if (playing) await togglePlay();
+    await api.setProject(p); saveNow();
+  }
+  function rackPicker(){
+    const w = $('div', 'rackpick'), f = $('label', 'readout'), sel = $('select'); sel.id = 'rack-pick';
+    const g1 = document.createElement('optgroup'); g1.label = 'Racks';
+    racks.forEach(r => { const o = $('option', '', r.title); o.value = r.id; g1.append(o); }); sel.append(g1);
+    const my = mine();
+    if (my.length){ const g2 = document.createElement('optgroup'); g2.label = 'My racks'; my.forEach(m => { const o = $('option', '', m.name); o.value = m.id; g2.append(o); }); sel.append(g2); }
+    sel.value = S.slot || S.rack;
+    sel.addEventListener('change', () => switchSlot(sel.value));
+    f.append(sel, $('span', '', 'Rack'));
+    // naming happens inline: the sandbox has no prompt()
+    const name = $('input'); name.type = 'text'; name.id = 'rack-name'; name.placeholder = 'Name your rack'; name.maxLength = 32; name.hidden = true;
+    let pendingMode = null;
+    const ok = btn('btn', 'OK', () => commitName()); ok.hidden = true; ok.id = 'rack-name-ok';
+    function ask(mode){ pendingMode = mode; name.hidden = ok.hidden = false; name.value = mode === 'rename' ? (S.title || '') : ''; name.focus(); }
+    function commitName(){
+      const nm = name.value.trim().slice(0, 32) || 'My rack'; name.hidden = ok.hidden = true;
+      const list = ls.get(MINE) || [];
+      if (pendingMode === 'rename'){ const m = list.find(x => x.id === S.slot); if (m) m.name = nm; ls.set(MINE, list); S.title = nm; saveNow(); build(); return; }
+      const id = 'mine-' + Date.now().toString(36);
+      list.push({ id, name:nm, rack:S.rack }); ls.set(MINE, list);
+      if (pendingMode === 'save'){ const c = clone(S); c.title = nm; c.uid = null; const clips = [...tapes]; switchSlot(id, () => { const p = migrate(c); p.title = nm; return p; }).then(() => clips.forEach(([tid, cl]) => api.loadTapeData(tid, cl.data, cl.name))); }
+      else switchSlot(id, () => { const p = R().make(); p.tracks = []; p.chain = []; p.arr = newArr(); p.mode = 'pattern'; p.title = nm; p.skin = S.skin; return p; });
+    }
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') commitName(); if (e.key === 'Escape'){ name.hidden = ok.hidden = true; } });
+    const saveAs = btn('btn', 'Save as my rack', () => ask('save')); saveAs.id = 'rack-save-as';
+    const empty = btn('btn', 'New empty rack', () => ask('empty')); empty.id = 'rack-new';
+    w.append(f, saveAs, empty);
+    if (String(S.slot).startsWith('mine-')){
+      const rn = btn('btn', 'Rename', () => ask('rename')); rn.id = 'rack-rename';
+      let arm = 0; const del = btn('btn', 'Delete rack', () => {
+        if (!arm){ del.textContent = 'Sure?'; arm = setTimeout(() => { arm = 0; del.textContent = 'Delete rack'; }, 3000); return; }
+        clearTimeout(arm); ls.set(MINE, (ls.get(MINE) || []).filter(m => m.id !== S.slot)); try { localStorage.removeItem(slotKey(S.slot)); } catch (e) {}
+        S.slot = null; switchSlot(S.rack); });
+      del.id = 'rack-delete'; w.append(rn, del);
+    }
+    w.append(name, ok);
+    return w;
   }
   let scopeRun = false;
   function drawScope(){
@@ -346,14 +418,16 @@ export function startApp(rack, workletSrc){
     applySkin();
     showModeFns = [];
     root.append(rail(), filePanel(api), songPanel(), arrangePanel(api), fxPanel(), ...S.tracks.map(trackPanel), addPanel());
-    const hint = $('p', 'hint'); hint.innerHTML = rack.hint; root.append(hint);
+    const hint = $('p', 'hint'); hint.innerHTML = R().hint; root.append(hint);
   }
   // what the playlist, file and MIDI panels need from the app
   const api = {
-    get S(){ return S; }, set S(v){ S = v; }, rack, send, save, boot, build, pushAll, hooks, song, cond, C, tapes,
+    get S(){ return S; }, set S(v){ S = v; }, get rack(){ return R(); }, migrate, send, save, boot, build, pushAll, hooks, song, cond, C, tapes,
     playing: () => playing, togglePlay, setMode, redrawAll, applyPatterns, target, newArr,
     playFromBar(b){ if (S.mode !== 'arrange') setMode('arrange'); if (playing) cond.jump(b); else { playFrom = b; togglePlay(); } },
-    ctx: () => ctx, loadTapeData(id, data, name){ tapes.set(id, { data, name }); const c = new Float32Array(data); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]); },
+    ctx: () => ctx, loadTapeData(id, data, name){ tapes.set(id, { data, name }); putClip(S.uid, id, tapes.get(id)); sendClip(id); },
+    // swap in another project: its clips come from the browser's store (or the file it was opened from)
+    async setProject(p, clips){ S = p; tapes.clear(); if (clips) for (const [id, c] of clips){ tapes.set(id, c); await putClip(S.uid, id, c); } build(); pushAll(); save(); await restoreAudio(); },
     focus: () => focusId, workletSrc
   };
   let focusId = null;
@@ -362,6 +436,7 @@ export function startApp(rack, workletSrc){
   api.midi = midi;
   function start(data){
     load(data && data.S);
+    restoreAudio();
     build();
     document.addEventListener('keydown', e => { if (e.code !== 'Space' || e.target.matches('input,select,textarea,[contenteditable="true"]')) return; e.preventDefault(); togglePlay(); });
     window.addEventListener('resize', () => bayDraws.forEach(f => f()));

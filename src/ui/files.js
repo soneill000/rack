@@ -5,26 +5,30 @@ import { wav, zip, midiFile } from '../core/encode.js';
 import { timeline } from '../core/conductor.js';
 import { MODULES } from '../modules/meta.js';
 import { saveFile } from './download.js';
+import { packClip, unpackClip } from './audiostore.js';
 
 export function filePanel(api){
-  const { rack } = api;
   const el = $('section', 'panel mod mfile'), h = $('div', 'head'), pl = $('div', 'plate');
   pl.append($('span', 'no', '▤'), $('h2', '', 'File'), $('i', '', 'projects · export'));
   const status = $('span', 'lab file-status', '');
   const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()); };
-  const base = () => rack.id + '-' + stamp();
+  const base = () => (api.S.title || api.rack.id).replace(/[^\w-]+/g, '_').toLowerCase() + '-' + stamp();
   const what = () => ({ pattern:'4 bars of the current patterns', song:'one pass of the song chain', arrange:'the playlist' + (api.S.arr && api.S.arr.loop ? ' loop' : '') })[api.S.mode];
   let busy = false;
   const run = async (label, fn) => { if (busy) return; busy = true; status.textContent = label + '…'; try { await fn(); } catch (e) { status.textContent = 'That did not work: ' + (e.message || e); console.warn(e); } busy = false; };
   const render = (solo, label) => renderOffline(api.S, { tapes:api.tapes, solo, onProgress: f => { status.textContent = label + ' ' + Math.round(f*100) + '%'; } });
 
   const saveP = btn('btn', 'Save project', () => run('Saving', async () => {
-    await saveFile(base() + '.rack.json', JSON.stringify(api.S, null, 1), 'application/json'); status.textContent = 'Project saved (audio clips are not inside it yet).'; }));
+    const audio = {}; for (const [id, c] of api.tapes) if (api.S.tracks.some(t => t.id === id)) audio[id] = { name:c.name, pcm16:packClip(c.data) };
+    await saveFile(base() + '.rack.json', JSON.stringify({ ...api.S, audio }), 'application/json');
+    status.textContent = 'Project saved' + (Object.keys(audio).length ? ' with ' + Object.keys(audio).length + ' audio clip' + (Object.keys(audio).length > 1 ? 's' : '') : '') + '.'; }));
   const openL = $('label', 'btn fileb'), inp = $('input'); inp.type = 'file'; inp.accept = '.json,application/json'; inp.id = 'open-project'; openL.append('Open project', inp);
   inp.addEventListener('change', () => run('Opening', async () => {
     const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
-    const p = rack.migrate(JSON.parse(await f.text())); if (!p) throw new Error('not a ' + rack.title + ' project');
-    api.S = p; api.build(); api.pushAll(); api.save(); status.textContent = 'Opened ' + f.name + '.'; }));
+    const raw = JSON.parse(await f.text()), audio = raw.audio || {}; delete raw.audio;
+    const p = api.migrate(raw); if (!p) throw new Error('not a rack project');
+    const clips = Object.entries(audio).map(([id, a]) => [id, { name:a.name, data:unpackClip(a.pcm16) }]);
+    await api.setProject(p, clips); status.textContent = 'Opened ' + f.name + '.'; }));
   const wavB = btn('btn', 'Export WAV', () => run('Rendering', async () => {
     const r = await render(null, 'Rendering'); await saveFile(base() + '.wav', wav(r), 'audio/wav'); status.textContent = 'Exported ' + what() + ' as WAV.'; }));
   const stemB = btn('btn', 'Export stems', () => run('Rendering stems', async () => {
