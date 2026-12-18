@@ -17,7 +17,7 @@ async function buildOne(name){
   const app = await esbuild.build({ entryPoints:[path.join(dir, 'main.js')], bundle:true, write:false, format:'iife', minify:true, target:'es2020',
     define:{ __WORKLET__:JSON.stringify(worklet.outputFiles[0].text) } });
   const html = fs.readFileSync(path.join(dir, 'head.html'), 'utf8')
-    + '<style>\n' + fs.readFileSync(path.join(dir, 'style.css'), 'utf8') + '</style>\n</head>\n<body>\n<div class="rack" id="rack"></div>\n'
+    + '<style>\n' + fs.readFileSync(path.join(dir, 'style.css'), 'utf8') + fs.readFileSync(path.join(root, 'src/ui/base.css'), 'utf8') + '</style>\n</head>\n<body>\n<div class="rack" id="rack"></div>\n'
     + '<script>\n' + app.outputFiles[0].text.replace(/<\/script/gi, '<\\/script') + '</script>\n</body>\n</html>\n';
   fs.mkdirSync(path.join(root, 'dist'), { recursive:true });
   const out = path.join(root, 'dist', name + '.html');

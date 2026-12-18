@@ -14,7 +14,7 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 ## Roadmap
 
 1. ✅ **Module refactor** — one module interface (DSP + params + pattern type + UI); a dynamic host engine (mixer, FX bus, transport). Body Rack rebuilt on it.
-2. **Rack builder** — add / remove / reorder modules, per-module skins, patch cables.
+2. ✅ **Rack builder** — add, duplicate, remove, reorder and rename modules; per-module looks; add, remove and reorder effects. (Patch cables exist inside the MS mono; cables *between* modules are still to come.)
 3. **Playlist timeline** — FL-style clips per track, loop region, automation lanes.
 4. **Export** — offline render to WAV, stems and MIDI; project save / load.
 5. **Audio tracks** — import, then recording (needs self-hosting: mic access is blocked inside Claude artifacts).

@@ -1,0 +1,11 @@
+/* shared by every rack: rack-builder controls */
+.strip .ttools{grid-column:1 / -1;display:flex;gap:4px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}
+.ttools .btn{padding:5px 7px}
+.ttools .look{flex:1 1 100%;justify-items:stretch}
+.ttools .look select{width:100%}
+.plate h2[contenteditable]{outline:none;cursor:text;border-bottom:1px dashed transparent}
+.plate h2[contenteditable]:hover,.plate h2[contenteditable]:focus{border-bottom-color:currentColor}
+.fxtop{display:flex;gap:3px;align-items:center}
+.fxtop .lab{margin-right:auto}
+.fxt{width:20px;height:20px;padding:0;background:transparent;color:inherit;border:1px solid currentColor;opacity:.45;font:inherit;font-size:10px;line-height:1;cursor:pointer}
+.fxt:hover,.fxt:focus-visible{opacity:1}

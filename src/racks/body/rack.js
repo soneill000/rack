@@ -17,6 +17,9 @@ export default {
     stab:  { no:'04', sub:'chords · stabs, pads, arpeggios', cls:'mstab', short:'Stab', oct:3 },
     voice: { no:'05', sub:'barks, whispers · megaphone · or your own tape', cls:'mvoice', short:'Voc' }
   },
+  // per-module looks (used by the Studio hardware skin); a new track starts with its type's look
+  looks:[['mseq','Sequencer'], ['mlead','Lead synth'], ['mbody','Drum machine'], ['mstab','Poly'], ['mvoice','Sampler']],
+  lookFor:{ 'ms-mono':'mseq', 'body-kit':'mbody', 'stab':'mstab', 'bark-voice':'mvoice' },
   song:{ no:'00', name:'Song', sub:'chain patterns into a track', cls:'msong' },
   fxPanel:{ no:'FX', name:'Effects', sub:'fed by each machine’s FX send', cls:'mfx' },
   rail:{ cls:'mrail' },
