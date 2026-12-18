@@ -12,8 +12,9 @@ Browser grooveboxes being turned into a modular, Reason-style DAW. Owner: Sarah.
 - `engine/` runs in the AudioWorklet. `host.js` owns the transport, a dynamic list of tracks (each with a channel strip: level, pan, LP·HP, FX send, mute, solo) and an ordered FX bus, all addressed by string id. Message protocol is documented at the top of host.js. `dsp.js` = shared SVF, polyBLEP, noise. `registry.js` lists every module/effect type.
 - `modules/<type>/` — one folder per instrument: `engine.js` ({ type, create(D, P, io) } → { sync, step(pat, st, sd), tick() → sample, msg, stop, clear }), `meta.js` (defaults, empty pattern, ext state), `ui.js` (panel(ctx) → { main, headExtras?, draw }), optional `data.js`.
 - `fx/` — bus effects: `<type>.js` ({ create } → { sync, process(s) } mutating s.l / s.r) and `meta.js` (defaults + control list; the FX panel is generated from it).
+- `core/conductor.js` — follows the step clock and decides each track's next pattern in pattern / song / playlist mode, plus automation; shared by live playback and `core/render.js` (offline export). `core/encode.js` — WAV, ZIP, MIDI writers.
 - `core/project.js` — the v3 project format (tracks/fx by id, chain sections keyed by track id). `core/messages.js` — engine messages that rebuild a project.
-- `ui/` — `controls.js` (knob/toggle/picker bound to {id, params, defaults}), `editors.js` (note, drum-lane and slot grids), `app.js` (storage, audio boot, transport, song chain, panels, rail — rack-agnostic).
+- `ui/` — `controls.js` (knob/toggle/picker bound to {id, params, defaults}), `editors.js` (note, drum-lane and slot grids), `app.js` (storage, audio boot, transport, song chain, panels, rail — rack-agnostic), `arrange.js` (playlist + automation), `files.js` (projects, exports), `midi.js`, `download.js` (artifact downloads capability or a plain link).
 - `racks/<rack>/` — a template: `rack.js` (tracks, panel views, skins, starters, make/migrate, hint), `style.css`, `head.html`, `main.js`. The Body Rack keeps its original data in `legacy.js` and converts it in `convert.js`, so starters and old saves (localStorage `bodyrack.v1`) load exactly.
 
 ## Rules

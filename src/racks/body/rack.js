@@ -19,7 +19,7 @@ export default {
   },
   // per-module looks (used by the Studio hardware skin); a new track starts with its type's look
   looks:[['mseq','Sequencer'], ['mlead','Lead synth'], ['mbody','Drum machine'], ['mstab','Poly'], ['mvoice','Sampler']],
-  lookFor:{ 'ms-mono':'mseq', 'body-kit':'mbody', 'stab':'mstab', 'bark-voice':'mvoice' },
+  lookFor:{ 'ms-mono':'mseq', 'body-kit':'mbody', 'stab':'mstab', 'bark-voice':'mvoice', 'audio-clip':'mvoice' },
   song:{ no:'00', name:'Song', sub:'chain patterns into a track', cls:'msong' },
   fxPanel:{ no:'FX', name:'Effects', sub:'fed by each machine’s FX send', cls:'mfx' },
   rail:{ cls:'mrail' },

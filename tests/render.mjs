@@ -7,6 +7,9 @@ import { registry } from '../src/engine/registry.js';
 import { projectMessages, sectionPat } from '../src/core/messages.js';
 import rack from '../src/racks/body/rack.js';
 import { starter } from '../src/racks/body/legacy.js';
+import { renderOffline } from '../src/core/render.js';
+import { makeConductor, autoValue, timeline } from '../src/core/conductor.js';
+import { wav, zip, midiFile } from '../src/core/encode.js';
 
 const sr = 48000;
 const legacySrc = fs.readFileSync(new URL('../legacy/body/core.js', import.meta.url), 'utf8');
@@ -70,6 +73,56 @@ for (const v of [0, 1]){
   const after = run((a, b, n) => h.render(a, b, n), 3);
   console.log('build: base', base.rms.toFixed(4), '+stab', more.rms.toFixed(4), 'removed+reordered', after.rms.toFixed(4));
   check(more.rms > base.rms*1.03 && more.bad === 0, 'adding a track adds sound'); check(after.bad === 0 && after.rms > 0.05, 'remove and reorder keep running');
+}
+// playlist: bars switch patterns on time, the loop wraps, automation reaches the engine
+{
+  const p = rack.make('minimal'); p.mode = 'arrange';
+  p.arr = { bars:8, loop:[2, 3], cells:{ seq:[0,0,1,2,-1,-1,-1,-1], body:[0,1,2,3,-1,-1,-1,-1] }, auto:[{ id:'seq', k:'cut', ramp:true, v:[null,null,0.1,0.9] }] };
+  const sent = []; let cond;
+  const h = makeHost(sr, m => { if (m.t === 's') cond.step(m.s); }, registry);
+  const send = m => { sent.push(m); h.handle(m); };
+  projectMessages(p, () => null).forEach(send);
+  cond = makeConductor(() => p, send); cond.start(); send({t:'play'});
+  const bars = [];
+  for (let k=0; k<5; k++){ run((a, b, n) => h.render(a, b, n), 60/p.bpm*4); bars.push(cond.state.bar); }
+  console.log('playlist bars visited', bars.join(','));
+  check(bars.join(',') === '2,3,2,3,2', 'playlist loop 3–4 plays and wraps');
+  const cuts = sent.filter(m => m.t === 'p' && m.k === 'cut').map(m => m.v);
+  check(cuts.length > 8 && Math.min(...cuts) <= 0.11 && Math.max(...cuts) > 0.8, 'automation ramps the cutoff (' + cuts.length + ' updates)');
+  check(autoValue(p.arr.auto[0], 2*16 + 8) === 0.5, 'ramp is halfway at mid-bar');
+  check(timeline(p).length === 2, 'MIDI timeline covers the loop');
+}
+// offline render: length, tail, solo, and file encoders
+{
+  const p = rack.make('belgian'); p.mode = 'song';
+  const r = await renderOffline(p, { sr:22050 });
+  const bars = p.chain.reduce((a, e) => a + e.bars, 0), expect = Math.round(bars*16*22050*15/p.bpm + 2.5*22050);
+  const s = stats(r.L, r.R); console.log('offline song', bars, 'bars', (r.L.length/22050).toFixed(1) + 's', fmt(s));
+  check(r.L.length === expect && s.bad === 0 && s.rms > 0.05, 'offline render: length, finite, audible');
+  const tailRms = stats(r.L.subarray(r.L.length - 4000), r.R.subarray(r.R.length - 4000)).rms;
+  check(tailRms < s.rms*0.2, 'render ends with a decaying tail');
+  const st = await renderOffline(p, { sr:22050, solo:'body' }); const ss = stats(st.L, st.R);
+  check(ss.rms > 0.02 && ss.rms < s.rms, 'stem render (drums alone) is quieter than the mix');
+  const w = wav(r); check(w.length === 44 + r.L.length*4 && String.fromCharCode(...w.subarray(0, 4)) === 'RIFF', 'WAV header and size');
+  const z = zip([{ name:'a.wav', data:w.subarray(0, 100) }, { name:'b.wav', data:w.subarray(0, 50) }]);
+  check(z[0] === 0x50 && z[1] === 0x4b && new DataView(z.buffer).getUint32(z.length - 22, true) === 0x06054b50, 'ZIP structure');
+  const m = midiFile([{ name:'x', channel:0, notes:[[0, 24, 60, 100], [24, 24, 62, 90]] }], 120);
+  check(String.fromCharCode(...m.subarray(0, 4)) === 'MThd' && m[11] === 2, 'MIDI header with tempo track + 1');
+}
+// audio track: a loaded clip plays on its trigger and continues across an empty pattern
+{
+  const h = makeHost(sr, () => {}, registry); h.handle({t:'p', id:'g', k:'vol', v:.75});
+  h.handle({t:'add', kind:'track', id:'a', type:'audio-clip', params:{ 'mix.lvl':.75 }});
+  const clip = new Float32Array(sr*3); for (let i=0; i<clip.length; i++) clip[i] = Math.sin(i*0.05)*0.5;
+  h.handle({t:'msg', id:'a', m:{t:'buf', data:clip}});
+  h.handle({t:'pat', id:'a', data:{ s:[1,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] }, now:true}); h.handle({t:'bpm', v:120}); h.handle({t:'play'});
+  const a = run((x, y, n) => h.render(x, y, n), 1.9);
+  h.handle({t:'pat', id:'a', data:{ s:new Array(16).fill(0) }, now:true});
+  const b = run((x, y, n) => h.render(x, y, n), 0.8);
+  h.handle({t:'pat', id:'a', data:null, now:true}); run((x, y, n) => h.render(x, y, n), 0.1);
+  const c = run((x, y, n) => h.render(x, y, n), 0.5);
+  console.log('audio clip rms: playing', a.rms.toFixed(3), 'carried on', b.rms.toFixed(3), 'cleared', c.rms.toFixed(4));
+  check(a.rms > 0.1 && b.rms > 0.1 && c.rms < 1e-3, 'audio clip starts, carries on, stops');
 }
 console.log(fails ? fails + ' failure(s)' : 'all checks passed');
 process.exit(fails ? 1 : 0);

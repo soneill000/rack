@@ -22,7 +22,7 @@ async def main():
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'fonts' not in m.text and 'ERR_' not in m.text else None)
         url = 'file://' + os.path.join(ROOT, page_path)
         await pg.goto(url); await pg.wait_for_timeout(600)
-        check(await pg.locator('section.panel').count() == 8, 'eight panels (song, fx, five tracks, add-a-module)')
+        check(await pg.locator('section.panel').count() == 10, 'ten panels (file, song, playlist, fx, five tracks, add-a-module)')
 
         # starter + song chain
         await pg.select_option('#starter', 'minsynth'); await pg.click('#load-starter'); await pg.click('#load-starter')
@@ -111,7 +111,71 @@ async def main():
         await pg.click('#play'); await pg.wait_for_timeout(1200); await pg.click('#play')
         await pg.wait_for_timeout(600); await pg.reload(); await pg.wait_for_timeout(500)
         st = await pg.evaluate('window.rack.project')
-        check([t['id'] for t in st['tracks']] == ['seq','ms-mono','body','stab','stab-2','voice'] and len(st['fx']) == 7 and await pg.locator('section.panel').count() == 9, 'built rack survives a reload')
+        check([t['id'] for t in st['tracks']] == ['seq','ms-mono','body','stab','stab-2','voice'] and len(st['fx']) == 7 and await pg.locator('section.panel').count() == 11, 'built rack survives a reload')
+        # ----- playlist -----
+        await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_timeout(400)
+        await pg.select_option('#starter', 'minimal'); await pg.click('#load-starter'); await pg.click('#load-starter')
+        await pg.click('#arr-from-chain')
+        await pg.click('#mode')   # song -> playlist
+        check(await pg.evaluate('window.rack.project.mode') == 'arrange', 'mode button reaches the playlist')
+        cells = await pg.evaluate('window.rack.project.arr.cells.body.slice(0, 8)')
+        check(cells == [-1, -1, 0, 0, 0, 0, 0, 0], f'song chain copied into the playlist ({cells})')
+        await pg.click('#arr-loop')
+        check(await pg.evaluate('JSON.stringify(window.rack.project.arr.loop)') == '[0,3]', 'loop on (bars 1–4)')
+        await pg.locator('.arr-loopctl button').nth(1).click(); await pg.locator('.arr-loopctl button').nth(1).click()
+        check(await pg.evaluate('JSON.stringify(window.rack.project.arr.loop)') == '[2,3]', 'loop start stepped to bar 3')
+        # paint: Sequence pattern 3 into bar 1, then clear it
+        await pg.click('#pat-seq-2')
+        c = pg.locator('.acell[data-track="seq"][data-bar="0"]'); await c.click()
+        check(await pg.evaluate('window.rack.project.arr.cells.seq[0]') == 2 and await c.text_content() == '3', 'paint a pattern into a bar')
+        await c.click(); check(await pg.evaluate('window.rack.project.arr.cells.seq[0]') == -1, 'tap again clears it')
+        # automation lane
+        await pg.select_option('#auto-param', 'seq|cut'); await pg.click('#auto-add')
+        a = pg.locator('.arr .auto').nth(2); bb = await a.bounding_box(); await pg.mouse.click(bb['x'] + 10, bb['y'] + bb['height']*0.2)
+        v = await pg.evaluate('window.rack.project.arr.auto[0].v[2]')
+        check(v is not None and v > 0.6, f'automation value drawn in bar 3 ({v})')
+        await pg.click('#play'); await pg.wait_for_timeout(2600)
+        now = await pg.evaluate('[...document.querySelectorAll(".arr .ruler.now")].map(e => e.textContent)')
+        check(now in (['3'], ['4']), f'playhead inside the loop ({now})')
+        await pg.click('#play'); await pg.wait_for_timeout(200)
+
+        # ----- export (downloads) -----
+        async def grab(btn_id, timeout=60000):
+            async with pg.expect_download(timeout=timeout) as d: await pg.click(btn_id)
+            dl = await d.value; path = os.path.join(OUT, dl.suggested_filename); await dl.save_as(path); return path
+        wavp = await grab('#export-wav'); sz = os.path.getsize(wavp)
+        check(wavp.endswith('.wav') and sz > 44 + 48000*4*4, f'WAV export ({os.path.basename(wavp)}, {sz//1024} KB)')
+        midp = await grab('#export-midi')
+        import mido; mf = mido.MidiFile(midp); notes = sum(1 for t in mf.tracks for m in t if m.type == 'note_on')
+        check(len(mf.tracks) == 6 and notes > 50, f'MIDI export parses ({len(mf.tracks)} tracks, {notes} notes)')
+        zp = await grab('#export-stems', 120000)
+        import zipfile; names = zipfile.ZipFile(zp).namelist()
+        check(len(names) == 5 and names[0].startswith('01-Sequence'), f'stems zip ({names})')
+        jp = await grab('#save-project')
+        await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_timeout(400)
+        await pg.set_input_files('#open-project', jp); await pg.wait_for_timeout(500)
+        st = await pg.evaluate('window.rack.project')
+        check(st['mode'] == 'arrange' and st['arr']['loop'] == [2, 3] and len(st['arr']['auto']) == 1, 'saved project opens again (playlist, loop, lane)')
+
+        # ----- audio track -----
+        import wave, struct, math
+        tone = os.path.join(OUT, 'tone.wav')
+        with wave.open(tone, 'wb') as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(b''.join(struct.pack('<h', int(9000*math.sin(i*0.06))) for i in range(44100)))
+        await pg.select_option('#add-type', 'audio-clip'); await pg.click('#add-track')
+        aid = (await pg.evaluate('window.rack.project.tracks.map(t => t.id)'))[-1]
+        await pg.set_input_files('#audio-' + aid, tone); await pg.wait_for_timeout(500)
+        lab = await pg.locator(f'section[data-track="{aid}"] .keys .lab').last.text_content()
+        check('tone.wav' in lab and '1.0 s' in lab, f'audio file loads ({lab})')
+        check(await pg.evaluate(f'window.rack.project.tracks.find(t => t.id === "{aid}").pats[0].s[0]') == 1, 'loading places a start trigger')
+        await pg.click('#midi-connect'); await pg.wait_for_timeout(600)
+        ms = await pg.locator('.midi-ctl .lab').last.text_content()
+        check(len(ms) > 5, f'MIDI connect reports status ({ms})')
+        await pg.click('#midi-learn'); await pg.locator('#k-seq-cut').click()
+        check('learn' in (await pg.locator('#k-seq-cut').get_attribute('class')), 'MIDI learn arms a knob')
+        await pg.click('#midi-learn')
+
         await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_timeout(400)
         for sk in ['konstrukt', 'hardware', 'bunker', 'rubber']:
             await pg.select_option('#skin', sk); await pg.wait_for_timeout(200)
@@ -120,6 +184,20 @@ async def main():
         sw = await pg.evaluate('document.documentElement.scrollWidth')
         check(sw <= 390, f'no sideways scroll on a phone ({sw}px)')
         check(not errs, 'no console errors ' + ('' if not errs else str(errs[:3])))
+        await b.close()
+
+        # recording with a fake microphone
+        b = await p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'])
+        pg = await b.new_page(); errs2 = []; pg.on('pageerror', lambda e: errs2.append(str(e)))
+        await pg.goto(url); await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_timeout(400)
+        await pg.select_option('#add-type', 'audio-clip'); await pg.click('#add-track')
+        aid = (await pg.evaluate('window.rack.project.tracks.map(t => t.id)'))[-1]
+        await pg.click('#rec-' + aid); await pg.wait_for_timeout(4300); await pg.click('#rec-' + aid); await pg.wait_for_timeout(500)
+        lab = await pg.locator(f'section[data-track="{aid}"] .keys .lab').last.text_content()
+        secs = float(lab.split('·')[1].strip().split(' ')[0]) if '·' in lab else 0
+        bar = 60/124*4
+        check(lab.startswith('Take') and abs(secs/bar - round(secs/bar)) < 0.05 and round(secs/bar) >= 1, f'recording a take trimmed to whole bars ({lab})')
+        check(not errs2, 'no errors while recording ' + str(errs2[:2]))
         await b.close()
     print(f'{len(fails)} failure(s)' if fails else 'all browser checks passed')
     sys.exit(1 if fails else 0)

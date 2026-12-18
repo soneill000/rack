@@ -5,6 +5,10 @@ import { MODULES } from '../modules/meta.js';
 import { FX } from '../fx/meta.js';
 import { trackDefaults, fxDefaults, clone, newTrack, newFx } from '../core/project.js';
 import { projectMessages, sectionPat } from '../core/messages.js';
+import { makeConductor, barPat } from '../core/conductor.js';
+import { arrangePanel } from './arrange.js';
+import { filePanel } from './files.js';
+import { makeMidi } from './midi.js';
 import { makeHost } from '../engine/host.js';
 import { registry } from '../engine/registry.js';
 
@@ -64,30 +68,34 @@ export function startApp(rack, workletSrc){
   async function togglePlay(){
     await boot();
     playing = !playing;
-    if (playing){ Object.assign(song, { ci:0, bars:0, started:false, queued:false }); if (S.mode === 'song') followEntry(); applyPatterns(true); send({t:'play'}); } else send({t:'stop'});
+    if (playing){ cond.start(playFrom); playFrom = null; send({t:'play'}); midi.play(); } else { send({t:'stop'}); cond.stop(); midi.stop(); }
+    if (hooks.play) hooks.play(playing);
     playBtn.setAttribute('aria-pressed', playing); playBtn.textContent = playing ? 'Stop' : 'Play';
     markChain();
   }
 
   // ----- patterns and song chain -----
-  const song = { ci:0, bars:0, started:false, queued:false, next:0, sel:0 };
+  const hooks = {};
+  let playFrom = null;
+  const cond = makeConductor(() => S, send, { section: () => followEntry(), bar: b => hooks.bar && hooks.bar(b) });
+  const song = cond.state; song.sel = 0;
   const track = id => S.tracks.find(t => t.id === id);
   const curPat = t => t.pats[t.cur];
-  const entry = () => S.mode === 'song' && S.chain.length ? S.chain[Math.min(song.ci, S.chain.length - 1)] : null;
-  function sendSection(e, now){ const of = sectionPat(S, e); for (const t of S.tracks) send({t:'pat', id:t.id, data:of(t), now}); }
-  function applyPatterns(now){ sendSection(entry(), now); }
+  // which pattern each track plays right now
+  function current(){
+    if (S.mode === 'song' && S.chain.length) return sectionPat(S, S.chain[Math.min(song.ci, S.chain.length - 1)]);
+    if (S.mode === 'arrange' && S.arr) return barPat(S, song.bar || 0);
+    return sectionPat(S, null);
+  }
+  function applyPatterns(now){ const of = current(); for (const t of S.tracks) send({t:'pat', id:t.id, data:of(t), now}); }
   function commit(t){
     if (S.mode === 'song'){ const e = S.chain[song.ci]; if (e && e.p[t.id] === t.cur) send({t:'pat', id:t.id, data:curPat(t), now:true}); }
+    else if (S.mode === 'arrange'){ const row = S.arr.cells[t.id]; if (row && row[song.bar || 0] === t.cur) send({t:'pat', id:t.id, data:curPat(t), now:true}); }
     else send({t:'pat', id:t.id, data:curPat(t), now:true});
     save();
   }
-  function onStep(s){
-    setNow(s);
-    if (s < 0 || S.mode !== 'song' || !S.chain.length) return;
-    if (s === 0){ if (song.started){ song.bars++; if (song.queued){ song.ci = song.next; song.bars = 0; song.queued = false; followEntry(); } } else song.started = true; }
-    if (s === 8 && !song.queued){ const e = S.chain[song.ci]; if (e && song.bars + 1 >= e.bars){ song.next = (song.ci + 1) % S.chain.length; sendSection(S.chain[song.next], false); song.queued = true; } }
-  }
-  function followEntry(){ const e = S.chain[song.ci]; if (e) for (const t of S.tracks){ const ix = e.p[t.id] ?? -1; if (ix >= 0) t.cur = ix; } redrawAll(); markChain(); }
+  function onStep(s){ setNow(s); cond.step(s); midi.step(s); }
+  function followEntry(){ if (S.mode !== 'song') return; const e = S.chain[song.ci]; if (e) for (const t of S.tracks){ const ix = e.p[t.id] ?? -1; if (ix >= 0) t.cur = ix; } redrawAll(); markChain(); }
 
   // ----- controls -----
   const C = makeControls({ send, save });
@@ -119,7 +127,7 @@ export function startApp(rack, workletSrc){
       knob:(k, l, h) => C.knob(tg, k, l, h), toggle:(k, l, c) => C.toggle(tg, k, l, c), picker:(k, l, o, a, w) => C.picker(tg, k, l, o, a, w),
       apply: obj => C.apply(tg, obj), send: m => send({t:'msg', id:t.id, m}), boot, playing: () => playing,
       pat: () => curPat(t), commit: () => commit(t), save, led:(i, e) => nowEls[i].push(e),
-      tape: () => tapes.get(t.id), loadTape: f => loadTape(t.id, f)
+      tape: () => tapes.get(t.id), loadTape: f => loadTape(t.id, f), app:api, redraw: () => draw()
     };
     const built = ui.panel(pctx);
     // head: number, name, sub-title, module extras, pattern slots, shift/clear
@@ -166,15 +174,17 @@ export function startApp(rack, workletSrc){
   function sendTrack(t, at){
     send({t:'add', kind:'track', id:t.id, type:t.type, params:{ ...t.params }, at});
     if (t.ext && t.ext.patch) send({t:'msg', id:t.id, m:{t:'patch', v:t.ext.patch.map(c => c.slice())}});
-    send({t:'pat', id:t.id, data:sectionPat(S, entry())(t), now:true});
+    send({t:'pat', id:t.id, data:current()(t), now:true});
   }
   function dupTrack(t){
     const i = S.tracks.indexOf(t), c = clone(t); c.id = uid(t.type); c.name = (t.name + ' 2').slice(0, 24); c.view = { ...(t.view || {}), cls:lookFor(t) };
     S.tracks.splice(i + 1, 0, c); for (const e of S.chain) e.p[c.id] = e.p[t.id] ?? -1;
+    if (S.arr && S.arr.cells[t.id]) S.arr.cells[c.id] = S.arr.cells[t.id].slice();
     sendTrack(c, i + 1); structural();
   }
   function removeTrack(t){
     S.tracks.splice(S.tracks.indexOf(t), 1); for (const e of S.chain) delete e.p[t.id]; tapes.delete(t.id);
+    if (S.arr){ delete S.arr.cells[t.id]; S.arr.auto = S.arr.auto.filter(l => l.id !== t.id); }
     send({t:'remove', id:t.id}); structural();
   }
   function moveIn(list, x, dir, kind){ const i = list.indexOf(x), j = i + dir; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; send({t:'order', kind, ids:ids(kind)}); structural(); }
@@ -206,13 +216,21 @@ export function startApp(rack, workletSrc){
   }
 
   // ----- song chain -----
+  let showModeFns = [];
+  function setMode(m){
+    if (m === 'arrange' && !S.arr) S.arr = newArr();
+    S.mode = m; Object.assign(song, { ci:0, bars:0, started:false, queued:false, bar:0 });
+    if (m === 'song') followEntry(); applyPatterns(!playing); if (playing) cond.start(); showModeFns.forEach(f => f()); if (hooks.mode) hooks.mode(); save();
+  }
+  const newArr = () => ({ bars:16, loop:null, cells:{}, auto:[] });
   let markChain = () => {}, drawChainSoon = () => {};
   function songPanel(){
     const v = rack.song;
     const el = $('section', 'panel mod ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate'); pl.append($('span', 'no', v.no), $('h2', '', v.name), $('i', '', v.sub));
-    const modeB = btn('btn', '', () => { S.mode = S.mode === 'song' ? 'pattern' : 'song'; Object.assign(song, { ci:0, bars:0, started:false, queued:false }); if (S.mode === 'song') followEntry(); applyPatterns(!playing); showMode(); save(); });
+    const modeB = btn('btn', '', () => { setMode(S.mode === 'pattern' ? 'song' : S.mode === 'song' ? 'arrange' : 'pattern'); });
     modeB.id = 'mode';
-    const showMode = () => { modeB.textContent = S.mode === 'song' ? 'Playing: song chain' : 'Playing: patterns'; modeB.setAttribute('aria-pressed', S.mode === 'song'); };
+    const showMode = () => { modeB.textContent = 'Playing: ' + ({ pattern:'patterns', song:'song chain', arrange:'playlist' })[S.mode]; modeB.setAttribute('aria-pressed', S.mode !== 'pattern'); };
+    showModeFns.push(showMode);
     const stF = $('label', 'readout'), stSel = $('select'); stSel.id = 'starter'; stSel.style.width = '250px';
     rack.starters.forEach(([val, txt]) => { const o = $('option', '', txt); o.value = val; stSel.append(o); });
     stF.append(stSel, $('span', '', 'Starter'));
@@ -242,7 +260,7 @@ export function startApp(rack, workletSrc){
           const ix = e.p[t.id] ?? -1, short = viewOf(t).short;
           const b = btn('ep' + (ix < 0 ? ' off' : ''), short + ' ' + (ix < 0 ? '–' : ix + 1), () => {
             e.p[t.id] = ix >= 7 ? -1 : ix + 1; save(); drawChain();
-            if (S.mode === 'song' && i === song.ci) send({t:'pat', id:t.id, data:sectionPat(S, e)(t), now:false}); });
+            if (S.mode === 'song' && i === song.ci && playing) send({t:'pat', id:t.id, data:sectionPat(S, e)(t), now:false}); });
           b.setAttribute('aria-label', 'Section ' + (i + 1) + ' ' + t.name + ': ' + (ix < 0 ? 'silent' : 'pattern ' + (ix + 1))); box.append(b);
         }
         const bars = $('div', 'bars'); bars.append(btn('', '−', () => { e.bars = Math.max(1, e.bars - 1); save(); drawChain(); }), $('span', '', e.bars + ' bar' + (e.bars > 1 ? 's' : '')), btn('', '+', () => { e.bars = Math.min(64, e.bars + 1); save(); drawChain(); }));
@@ -251,6 +269,7 @@ export function startApp(rack, workletSrc){
       markChain();
     }
     markChain = () => { [...chain.children].forEach((b, i) => { b.classList.toggle('cur', playing && S.mode === 'song' && i === song.ci); b.classList.toggle('sel', i === song.sel); }); };
+    hooks.chainDraw = drawChain;
     drawChainSoon = drawChain;
     el.append(h, chain, tools); showMode(); drawChain();
     return el;
@@ -271,7 +290,7 @@ export function startApp(rack, workletSrc){
       const def = FX[f.type], tg = target(f), b = $('div', 'fxbox'), r = $('div', 'grp');
       b.dataset.fx = f.id;
       const top = $('div', 'fxtop'), lt = btn('fxt', '◀', () => moveIn(S.fx, f, -1, 'fx')), rt = btn('fxt', '▶', () => moveIn(S.fx, f, 1, 'fx')),
-        x = btn('fxt', '×', () => { S.fx.splice(S.fx.indexOf(f), 1); send({t:'remove', id:f.id}); structural(); });
+        x = btn('fxt', '×', () => { S.fx.splice(S.fx.indexOf(f), 1); send({t:'remove', id:f.id}); if (S.arr) S.arr.auto = S.arr.auto.filter(l => l.id !== f.id); structural(); });
       lt.setAttribute('aria-label', 'Move ' + def.label + ' earlier'); rt.setAttribute('aria-label', 'Move ' + def.label + ' later'); x.setAttribute('aria-label', 'Remove ' + def.label);
       top.append($('span', 'lab', def.label), lt, rt, x); b.append(top);
       for (const [k, label, kind, opts] of def.controls)
@@ -325,9 +344,22 @@ export function startApp(rack, workletSrc){
     const root = document.getElementById('rack'); root.textContent = '';
     nowEls = Array.from({length:16}, () => []); nowAt = -1; redraw = new Map(); bayDraws = []; C.reset();
     applySkin();
-    root.append(rail(), songPanel(), fxPanel(), ...S.tracks.map(trackPanel), addPanel());
+    showModeFns = [];
+    root.append(rail(), filePanel(api), songPanel(), arrangePanel(api), fxPanel(), ...S.tracks.map(trackPanel), addPanel());
     const hint = $('p', 'hint'); hint.innerHTML = rack.hint; root.append(hint);
   }
+  // what the playlist, file and MIDI panels need from the app
+  const api = {
+    get S(){ return S; }, set S(v){ S = v; }, rack, send, save, boot, build, pushAll, hooks, song, cond, C, tapes,
+    playing: () => playing, togglePlay, setMode, redrawAll, applyPatterns, target, newArr,
+    playFromBar(b){ if (S.mode !== 'arrange') setMode('arrange'); if (playing) cond.jump(b); else { playFrom = b; togglePlay(); } },
+    ctx: () => ctx, loadTapeData(id, data, name){ tapes.set(id, { data, name }); const c = new Float32Array(data); send({t:'msg', id, m:{t:'buf', data:c}}, [c.buffer]); },
+    focus: () => focusId, workletSrc
+  };
+  let focusId = null;
+  document.addEventListener('pointerdown', e => { const sec = e.target.closest && e.target.closest('section[data-track]'); if (sec) focusId = sec.dataset.track; }, true);
+  const midi = makeMidi(api);
+  api.midi = midi;
   function start(data){
     load(data && data.S);
     build();

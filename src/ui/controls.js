@@ -6,6 +6,7 @@ const slug = s => String(s).replace(/[^a-zA-Z0-9_-]/g, '-');
 
 export function makeControls(app){
   const sync = new Map();   // "id|key" -> redraw
+  const knobs = [];         // every knob built, for automation lanes and MIDI learn: { t, key, label, el }
   const reg = (t, k, f) => { const key = t.id + '|' + k; const list = sync.get(key) || []; list.push(f); sync.set(key, list); };
   const set = (t, k, v) => { t.params[k] = v; app.send({t:'p', id:t.id, k, v}); app.save(); };
 
@@ -21,7 +22,7 @@ export function makeControls(app){
     w.addEventListener('dblclick', () => { const d = t.defaults && t.defaults[key]; if (d !== undefined) put(d); });
     w.addEventListener('wheel', e => { e.preventDefault(); put((t.params[key] ?? 0) - e.deltaY*0.0008); }, {passive:false});
     w.addEventListener('keydown', e => { const d = {ArrowUp:.02, ArrowRight:.02, ArrowDown:-.02, ArrowLeft:-.02}[e.key]; if (d){ e.preventDefault(); put((t.params[key] ?? 0) + d); } });
-    reg(t, key, show); show();
+    reg(t, key, show); show(); knobs.push({ t, key, label, el:w });
     return w;
   }
   function toggle(t, key, label, cls){
@@ -40,5 +41,7 @@ export function makeControls(app){
   }
   // set many params at once (presets, kits) and redraw their controls
   function apply(t, obj){ for (const [k, v] of Object.entries(obj)){ t.params[k] = v; app.send({t:'p', id:t.id, k, v}); (sync.get(t.id + '|' + k) || []).forEach(f => f()); } app.save(); }
-  return { knob, toggle, picker, apply, reset: () => sync.clear() };
+  // set one param from outside (MIDI, automation display) and redraw its control
+  function setFrom(t, k, v){ t.params[k] = v; app.send({t:'p', id:t.id, k, v}); (sync.get(t.id + '|' + k) || []).forEach(f => f()); app.save(); }
+  return { knob, toggle, picker, apply, setFrom, knobs, reset: () => { sync.clear(); knobs.length = 0; } };
 }

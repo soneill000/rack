@@ -15,9 +15,9 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 
 1. ✅ **Module refactor** — one module interface (DSP + params + pattern type + UI); a dynamic host engine (mixer, FX bus, transport). Body Rack rebuilt on it.
 2. ✅ **Rack builder** — add, duplicate, remove, reorder and rename modules; per-module looks; add, remove and reorder effects. (Patch cables exist inside the MS mono; cables *between* modules are still to come.)
-3. **Playlist timeline** — FL-style clips per track, loop region, automation lanes.
-4. **Export** — offline render to WAV, stems and MIDI; project save / load.
-5. **Audio tracks** — import, then recording (needs self-hosting: mic access is blocked inside Claude artifacts).
-6. **Integrations** — Web MIDI in/out and clock, controller mapping, Web Audio Modules plugins.
+3. ✅ **Playlist timeline** — a pattern per track per bar (paint with each track's current pattern), length, loop region, play-from-bar, automation lanes (per-bar values, optional ramps), fill from the song chain.
+4. ✅ **Export** — faster-than-real-time render of one pass (patterns / song chain / playlist or its loop) to WAV, stems as a ZIP of WAVs, Standard MIDI File (drums on channel 10); project save / open as JSON.
+5. ✅ **Audio tracks** — an Audio module: load a file or record from an input in time with the rack (latency-compensated, trimmed to whole bars, placed in the playlist). Recording needs the page opened outside a Claude artifact. *Audio is not yet saved inside projects.*
+6. 🟡 **Integrations** — Web MIDI: play the focused track from a keyboard, Learn (map knobs to CCs), send clock. Still to do: MIDI clock in, step-recording from MIDI, Web Audio Modules plugins, cables between modules.
 
 Design rules carried from the racks: palette-level inspiration only, no logos or band names, original art; no fascist / runic / military iconography.

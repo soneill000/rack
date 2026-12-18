@@ -1,7 +1,9 @@
 // A project (v3): everything needed to rebuild a rack's sound and patterns.
 // { v:3, rack, bpm, skin, mode:'pattern'|'song', g:{vol,swing,ret,drive},
 //   tracks:[{ id, type, name, params, cur, pats:[8], ext? }], fx:[{ id, type, params }],
-//   chain:[{ p:{ [trackId]: patternIndex | -1 }, bars }] }
+//   chain:[{ p:{ [trackId]: patternIndex | -1 }, bars }],
+//   arr?:{ bars, loop:[a,b]|null, cells:{ [trackId]:[pattern per bar | -1] }, auto:[{ id, k, label, ramp, v:[value per bar | null] }] },
+//   midi?:{ cc:{ [channel:cc]: [id, key] }, clock } }
 import { MODULES, MIX_DEF } from '../modules/meta.js';
 import { FX } from '../fx/meta.js';
 
@@ -31,7 +33,9 @@ export function normalize(p, rack){
     t.cur = Math.min(7, Math.max(0, t.cur | 0));
   }
   for (const f of p.fx) f.params = { ...FX[f.type].defaults, ...f.params };
-  p.mode = p.mode === 'song' ? 'song' : 'pattern';
+  p.mode = ['song', 'arrange'].includes(p.mode) ? p.mode : 'pattern';
+  if (p.arr){ p.arr = { bars:16, loop:null, cells:{}, auto:[], ...p.arr }; if (!p.arr.auto) p.arr.auto = []; }
+  else if (p.mode === 'arrange') p.mode = 'pattern';
   p.skin = p.skin || rack.defaultSkin;
   return p;
 }
