@@ -8,7 +8,7 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 
 - `legacy/<rack>/` — the original single-file racks, split into `head.html`, `style.css`, `body.html`, `core.js` (sound engine + data, runs in an AudioWorklet), `ui.js`. Build with `python3 tools/build_legacy.py [rack]` → `dist/legacy/<rack>.html`.
   - In repo: **body** (EBM), **folk** (neofolk), **dungeon** (dungeon synth / Keller / 8-bit), **witch** (witch house).
-  - Still only published as artifacts, to import when each is ported: Acid, Big Top Organ, Jungle, Dub, Sigil.
+  - Still only published as artifacts, to import when each is ported: Acid, Big Top Organ, Jungle, Dub, Sigil — links and slugs in `docs/artifacts.md`.
 - `legacy/<rack>/test-render.js` — offline engine render (levels, NaN, tuning). `test-browser.py` — Playwright run (song chain, edits, skins, phone width).
 
 ## Ported to the modular engine
