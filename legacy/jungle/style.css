@@ -1,0 +1,189 @@
+<style>
+/* Layout: one rack column. Transport + performance rail, song chain, effects rack, then four modules
+   (Break A, Break B, Reese, Stabs), each = head / controls + grid / mixer strip. */
+:root{
+  color-scheme: dark;
+  --bg:#0e100e; --grille:rgba(255,255,255,.045); --panel:#191c19; --panel2:#111311; --ink:#ecebe4; --ink2:#9ea39a; --line:#2c312c;
+  --key:#252925; --glass:#070807; --amber:#ffc21a; --onacc:#0b0b0b; --acc:#ecebe4;
+  --a:#ffc21a; --b:#3fd16f; --r:#ff4a3a; --k:#ff8a3d; --s:#38c8ff; --fx:#b38cff;
+  --f-disp:"Bungee","Saira Condensed",Impact,sans-serif;
+  --f-lab:"Saira Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-mono:"Share Tech Mono",ui-monospace,Menlo,monospace;
+}
+:root[data-skin="xerox"]{
+  color-scheme: light;
+  --bg:#f2efe6; --grille:rgba(0,0,0,.09); --panel:#faf8f2; --panel2:#ebe7dc; --ink:#111; --ink2:#555; --line:#111;
+  --key:#e2ddd0; --glass:#111; --amber:#f2efe6; --onacc:#fff;
+  --a:#111; --b:#d4241c; --r:#111; --k:#d4241c; --s:#111; --fx:#111;
+}
+*{box-sizing:border-box}
+html,body{background:var(--bg)}
+body{background:var(--bg) radial-gradient(circle,var(--grille) 1.3px,transparent 1.8px) 0 0/7px 7px;color:var(--ink);font:500 14px/1.3 var(--f-lab);padding-inline:16px;padding-block:16px 28px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.rack{max-width:1140px;margin-inline:auto;display:grid;gap:10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 16px 14px;display:grid;gap:12px}
+:root[data-skin="xerox"] .panel{border-width:2px;box-shadow:4px 4px 0 #111;border-radius:2px}
+.grp{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.lab,.knob span,.readout span{font:600 10px/1 var(--f-lab);letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
+
+/* rail */
+.rail{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center}
+.mark{display:grid;margin-right:auto}
+.mark b{font:400 34px/0.95 var(--f-disp);letter-spacing:.01em;background:linear-gradient(180deg,#fff 0%,#c9cdd2 38%,#6b7077 52%,#e9ecef 70%,#9aa0a6 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000)}
+:root[data-skin="xerox"] .mark b{background:none;color:#111;filter:none;text-shadow:3px 3px 0 #d4241c}
+.mark small{font:600 11px/1.5 var(--f-lab);letter-spacing:.16em;text-transform:uppercase;color:var(--ink2)}
+.play{width:64px;height:46px;border-radius:5px;background:var(--key);color:var(--ink);font:700 13px/1 var(--f-lab);letter-spacing:.14em;text-transform:uppercase;box-shadow:0 3px 0 rgba(0,0,0,.5)}
+.play[aria-pressed="true"]{background:var(--r);color:var(--onacc);transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.5)}
+.readout{display:grid;gap:3px;justify-items:center}
+.readout input,.readout select{width:74px;height:34px;background:var(--glass);color:var(--amber);border:1px solid var(--line);border-radius:4px;font:400 19px/1 var(--f-mono);text-align:center;padding:0 4px}
+.readout select{font-size:14px;width:96px}
+#scope{width:150px;height:46px;background:var(--glass);border:1px solid var(--line);border-radius:4px;display:block}
+.btn{background:transparent;border:1px solid var(--line);border-radius:4px;padding:6px 10px;font:600 11px/1 var(--f-lab);letter-spacing:.1em;text-transform:uppercase;color:var(--ink)}
+.btn:hover{border-color:var(--acc)}
+.btn[aria-pressed="true"]{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
+.perf{display:flex;gap:6px;flex-wrap:wrap}
+.hold{height:40px;min-width:74px;border-radius:5px;background:var(--key);color:var(--ink);font:700 11px/1.1 var(--f-lab);letter-spacing:.1em;text-transform:uppercase;box-shadow:0 3px 0 rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none}
+.hold.on{background:var(--amber);color:var(--onacc);transform:translateY(2px);box-shadow:none}
+
+/* knobs */
+.knob{display:grid;justify-items:center;gap:5px;width:50px;touch-action:none;cursor:ns-resize;user-select:none;-webkit-user-select:none;--v:.5}
+.knob .cap{width:30px;height:30px;border-radius:50%;position:relative;background:radial-gradient(circle at 36% 30%,#4a4f4a,#151715 72%);box-shadow:0 2px 0 rgba(0,0,0,.5),0 0 0 2px var(--line);transform:rotate(calc(var(--v)*270deg - 135deg))}
+:root[data-skin="xerox"] .knob .cap{background:#fff;box-shadow:0 0 0 2px #111}
+.knob .cap::after{content:"";position:absolute;left:50%;top:2px;width:3px;height:10px;margin-left:-1.5px;background:var(--acc);border-radius:2px}
+.knob span{white-space:nowrap}
+
+/* module heads */
+.mod{--acc:var(--ink)}
+.mod.ma{--acc:var(--a)} .mod.mb{--acc:var(--b)} .mod.mr{--acc:var(--r)} .mod.mk{--acc:var(--k)} .mod.ms{--acc:var(--s)} .mod.mfx{--acc:var(--fx)} .mod.msong{--acc:var(--amber)}
+:root[data-skin="xerox"] .mod.msong{--acc:#d4241c}
+.head{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.plate{margin-right:auto;display:flex;align-items:baseline;gap:10px}
+.plate h2{margin:0;font:400 19px/1 var(--f-disp);letter-spacing:.02em;background:var(--acc);color:var(--onacc);padding:6px 10px 5px;border-radius:3px;transform:rotate(-1.2deg)}
+.plate i{font:600 11px/1 var(--f-lab);letter-spacing:.16em;text-transform:uppercase;font-style:normal;color:var(--ink2)}
+.pats{display:flex;gap:3px;align-items:center}
+.pats .lab{margin-right:5px}
+.pat{width:26px;height:24px;border-radius:3px;background:var(--key);color:var(--ink2);font:400 13px/1 var(--f-mono)}
+.pat[aria-pressed="true"]{background:var(--acc);color:var(--onacc)}
+.body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 18px;align-items:start}
+.main{display:grid;gap:10px;min-width:0}
+.strip{display:grid;grid-template-columns:repeat(4,50px);gap:8px 6px;padding-left:16px;border-left:1px solid var(--line);align-content:start}
+.strip .sw,.strip .full{grid-column:span 4;display:flex;gap:5px}
+.sw button{flex:1;height:24px;border-radius:3px;background:var(--key);color:var(--ink2);font:600 11px/1 var(--f-lab);letter-spacing:.1em;text-transform:uppercase;padding:0 6px}
+.sw button[aria-pressed="true"]{background:var(--r);color:var(--onacc)}
+.sw button.solo[aria-pressed="true"]{background:var(--amber);color:var(--onacc)}
+.knobs{display:flex;flex-wrap:wrap;gap:10px 8px;align-items:flex-end}
+
+/* generator */
+.gen{border:1px dashed var(--line);border-radius:5px;padding:8px 10px 10px;display:grid;gap:8px}
+.gen summary{cursor:pointer;font:600 11px/1 var(--f-lab);letter-spacing:.14em;text-transform:uppercase;color:var(--acc);list-style:none}
+.gen summary::-webkit-details-marker{display:none}
+.gen summary::before{content:"▸ "}
+.gen[open] summary::before{content:"▾ "}
+.genrow{display:flex;flex-wrap:wrap;gap:10px 8px;align-items:flex-end;margin-top:8px}
+.file{position:relative;overflow:hidden}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.fname{font:400 12px/1.2 var(--f-mono);color:var(--ink2);align-self:center;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* grids */
+.scroll{overflow-x:auto;padding-bottom:4px}
+.grid{display:grid;grid-template-columns:46px repeat(16,minmax(22px,1fr));gap:3px;min-width:470px;align-items:center}
+.grid > .g4{margin-right:5px}
+.grid .lab{text-align:left}
+canvas.wave{grid-column:2 / span 16;width:100%;height:64px;background:var(--glass);border-radius:4px;display:block}
+.led{width:7px;height:7px;border-radius:50%;background:var(--line);justify-self:center}
+.led.now{background:var(--acc);box-shadow:0 0 7px var(--acc)}
+.mx{height:13px;border-radius:2px;background:var(--panel2);padding:0}
+.mx.diag{background:color-mix(in srgb,var(--acc) 14%,var(--panel2))}
+.mx.on{background:var(--acc)}
+.tg{height:22px;border-radius:3px;background:var(--key);color:var(--ink2);font:400 11px/1 var(--f-mono);padding:0}
+.tg.on{background:var(--acc);color:var(--onacc)}
+.cell{height:30px;border-radius:3px;background:var(--glass);color:var(--acc);font:400 12px/1 var(--f-mono);padding:0}
+.cell.rest{color:var(--ink2);opacity:.5}
+.cell.hold{color:var(--ink2)}
+.cell.sel{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--acc)}
+.keys{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.pk{width:30px;height:32px;border-radius:3px;background:#e9e7df;color:#111;font:400 12px/1 var(--f-mono);padding:0}
+.pk.blk{background:var(--key);color:var(--ink)}
+:root[data-skin="xerox"] .pk{border:1.5px solid #111}
+:root[data-skin="xerox"] .pk.blk{background:#111;color:#fff}
+.keys .lab{margin-right:4px}
+
+/* song chain */
+.chain{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.entry{display:grid;gap:3px;justify-items:center;min-width:58px;padding:6px 5px;border:1px solid var(--line);border-radius:4px;background:var(--panel2)}
+.entry.cur{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.entry.sel{background:color-mix(in srgb,var(--acc) 16%,var(--panel2))}
+.entry .num{font:400 12px/1 var(--f-mono);color:var(--ink2);background:transparent;padding:2px 4px}
+.ep{width:48px;height:20px;border-radius:3px;font:400 11px/1 var(--f-mono);padding:0;background:var(--key);color:var(--ink)}
+.ep.off{opacity:.45}
+.ep.ra{box-shadow:inset 3px 0 0 var(--a)} .ep.rb{box-shadow:inset 3px 0 0 var(--b)} .ep.rr{box-shadow:inset 3px 0 0 var(--r)} .ep.rk{box-shadow:inset 3px 0 0 var(--k)} .ep.rs{box-shadow:inset 3px 0 0 var(--s)}
+.bars{display:flex;align-items:center;gap:2px;font:400 12px/1 var(--f-mono)}
+.bars button{width:18px;height:18px;border-radius:3px;background:var(--key);color:var(--ink);padding:0;font:600 12px/1 var(--f-lab)}
+.ctools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* effects rack */
+.fxbody{display:flex;flex-wrap:wrap;gap:8px}
+.fxbox{display:grid;gap:8px;border:1px solid var(--line);border-radius:5px;padding:7px 9px 9px;align-content:start}
+.fxbox > .lab{font-size:11px;letter-spacing:.18em;color:var(--acc)}
+.fxbox .grp{gap:6px}
+.fxbox .readout select{width:84px}
+.fxbox .sw{align-self:center}
+.fxbox .sw button{flex:none;height:26px;padding:0 10px}
+.hint{font:500 13px/1.55 var(--f-lab);max-width:76ch;margin:4px 2px 0;color:var(--ink2)}
+.hint b{color:var(--ink)}
+
+/* keys */
+.kgrid .mx{height:11px}
+.mx.kx.blk{background:color-mix(in srgb,var(--panel2) 70%,#000)}
+.mx.kx.on{background:var(--acc)}
+.mx.kx.tie{background:color-mix(in srgb,var(--acc) 45%,var(--panel2))}
+.kgrid .lab{font-size:9.5px}
+.kbd{display:grid;gap:8px}
+.piano{position:relative;display:flex;gap:2px;height:86px;max-width:640px}
+.wk{flex:1;background:#f3f1ea;border-radius:0 0 5px 5px;padding:0;box-shadow:inset 0 -4px 0 rgba(0,0,0,.12)}
+.bk{position:absolute;top:0;width:3.2%;height:54%;background:#141414;border-radius:0 0 4px 4px;z-index:1;padding:0}
+.wk.on,.bk.on{background:var(--acc)}
+
+/* ================= skin: studio — sampler greys, black synth panels with wood ends, a red-gold-green bass ================= */
+:root[data-skin="studio"]{ --bg:#1a1814; --grille:rgba(255,255,255,.03); --k1:#4a4f4a; --k2:#151715; --ptr:var(--acc); }
+:root[data-skin="studio"] .knob .cap{background:radial-gradient(circle at 36% 30%,var(--k1),var(--k2) 72%)}
+:root[data-skin="studio"] .knob .cap::after{background:var(--ptr)}
+/* sampler-style modules: warm grey body, black screen, rubber pads */
+:root[data-skin="studio"] .mod.ma,:root[data-skin="studio"] .mod.mb,:root[data-skin="studio"] .mod.msong{
+  --panel:#cfccc4; --panel2:#5d5d60; --ink:#232323; --ink2:#5a5852; --line:rgba(0,0,0,.2); --key:#b6b2a9; --glass:#0b0b0b; --amber:#ffd23f; --onacc:#111;
+  --k1:#f4f4f2; --k2:#9b9b98; --ptr:#111; border-radius:14px; box-shadow:inset 0 2px 0 rgba(255,255,255,.5),0 3px 0 rgba(0,0,0,.4)}
+:root[data-skin="studio"] .mod.ma{--acc:#ffd23f} :root[data-skin="studio"] .mod.mb{--acc:#7fe08a} :root[data-skin="studio"] .mod.msong{--acc:#d23a2a}
+:root[data-skin="studio"] .mod.ma .plate h2,:root[data-skin="studio"] .mod.mb .plate h2,:root[data-skin="studio"] .mod.msong .plate h2{background:transparent;color:#d23a2a;border:2px solid #d23a2a;transform:none;letter-spacing:.06em}
+:root[data-skin="studio"] .mod.ma .mx,:root[data-skin="studio"] .mod.mb .mx{border-radius:4px;background:#5d5d60;box-shadow:inset 0 -2px 0 rgba(0,0,0,.35)}
+:root[data-skin="studio"] .mod.ma .mx.diag,:root[data-skin="studio"] .mod.mb .mx.diag{background:#6b6b6e}
+:root[data-skin="studio"] .mod.ma .mx.on,:root[data-skin="studio"] .mod.mb .mx.on{background:#fff6d2;box-shadow:0 0 8px rgba(255,214,90,.8)}
+:root[data-skin="studio"] .mod.ma canvas.wave,:root[data-skin="studio"] .mod.mb canvas.wave{border:6px solid #111;border-radius:6px}
+:root[data-skin="studio"] .mod.ma .tg,:root[data-skin="studio"] .mod.mb .tg{background:#b6b2a9;color:#222;border-radius:4px}
+:root[data-skin="studio"] .mod.ma .tg.on,:root[data-skin="studio"] .mod.mb .tg.on{background:#2f7fd6;color:#fff}
+:root[data-skin="studio"] .gen{border-color:rgba(0,0,0,.25)}
+:root[data-skin="studio"] .mod.ma .gen summary,:root[data-skin="studio"] .mod.mb .gen summary{color:#d23a2a}
+:root[data-skin="studio"] .mod.msong .entry{background:#bdb9b0}
+:root[data-skin="studio"] .mod.msong .ep{background:#5d5d60;color:#fff}
+/* black synth panels with wood end cheeks and a coloured section band */
+:root[data-skin="studio"] .mod.mk,:root[data-skin="studio"] .mod.ms,:root[data-skin="studio"] .mod.mfx,:root[data-skin="studio"] .rail{
+  --panel:#121212; --panel2:#262626; --ink:#f0eee8; --ink2:#a9a59b; --line:#333; --key:#2a2a2a; --glass:#050505; --amber:#ff4a30; --onacc:#111;
+  --k1:#3a3a3a; --k2:#0c0c0c; --ptr:#f0eee8;
+  border:0; border-inline:14px solid #8a4a24; border-radius:4px; box-shadow:inset 3px 0 0 rgba(255,255,255,.12),inset -3px 0 0 rgba(0,0,0,.4);
+  background:linear-gradient(90deg,#d6402c 0 22%,#2f6fd0 22% 45%,#e98a2a 45% 70%,#d6402c 70% 86%,#e7c13a 86%) left 0 top 0/100% 4px no-repeat,#121212}
+:root[data-skin="studio"] .mod.mk{--acc:#f2b233} :root[data-skin="studio"] .mod.ms{--acc:#7fb2ff} :root[data-skin="studio"] .mod.mfx{--acc:#e98a2a}
+:root[data-skin="studio"] .mod.mk .plate h2,:root[data-skin="studio"] .mod.ms .plate h2,:root[data-skin="studio"] .mod.mfx .plate h2{background:transparent;color:var(--acc);font-style:italic;transform:none;padding-left:0;letter-spacing:.04em}
+:root[data-skin="studio"] .mod.mk .wk{background:#f6f3ea}
+:root[data-skin="studio"] .mod.mk .wk.on,:root[data-skin="studio"] .mod.mk .bk.on{background:#f2b233}
+:root[data-skin="studio"] .rail .mark b{background:none;color:#f0eee8;filter:none;font-style:italic}
+/* the bass: charcoal with a quiet red-gold-green band */
+:root[data-skin="studio"] .mod.mr{--panel:#1b1d1a; --panel2:#262924; --ink:#f0ece0; --ink2:#a6a594; --line:#343830; --key:#2b2f29; --acc:#f2c230; --onacc:#121212; --k1:#3c403a; --k2:#0e100e; --ptr:#3fb45e;
+  background:linear-gradient(#c8302a 0 33.3%,#e8b52c 33.3% 66.6%,#2f9b4a 66.6%) left 0 top 0/100% 8px no-repeat,#1b1d1a;border-color:#343830}
+:root[data-skin="studio"] .mod.mr .cell.sel{box-shadow:0 0 0 2px var(--panel),0 0 0 4px #3fb45e}
+@media (max-width:720px){
+  .body{grid-template-columns:minmax(0,1fr)}
+  .strip{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:10px}
+  .mark b{font-size:28px}
+}
+</style>

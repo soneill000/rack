@@ -7,8 +7,9 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 - `src/` — the modular rewrite (see CLAUDE.md for the architecture). `npm run build` → `dist/<rack>.html` for each rack and `dist/studio.html` with all of them and a rack picker. The **Body Rack** is the first rack rebuilt on it: same sound (sample-identical in the offline test), same look (pixel-identical page), old saves migrate.
 
 - `legacy/<rack>/` — the original single-file racks, split into `head.html`, `style.css`, `body.html`, `core.js` (sound engine + data, runs in an AudioWorklet), `ui.js`. Build with `python3 tools/build_legacy.py [rack]` → `dist/legacy/<rack>.html`.
-  - In repo: **body** (EBM), **folk** (neofolk), **dungeon** (dungeon synth / Keller / 8-bit), **witch** (witch house).
-  - Still only published as artifacts, to import when each is ported: Acid, Big Top Organ, Jungle, Dub, Sigil — links and slugs in `docs/artifacts.md`.
+  - In repo: **body** (EBM), **folk** (neofolk), **dungeon** (dungeon synth / Keller / 8-bit), **witch** (witch house), **acid**, **jungle**, **dub**, **sigil**.
+  - The last four were imported from the published artifacts by retyping them (no byte-diff was possible): they build and pass `node --check`, but have no `test-render.js` / `test-browser.py` yet, so treat them as unverified until compared with the live artifact.
+  - Still only published as an artifact: Big Top Organ — link and slug in `docs/artifacts.md`.
 - `legacy/<rack>/test-render.js` — offline engine render (levels, NaN, tuning). `test-browser.py` — Playwright run (song chain, edits, skins, phone width).
 
 ## Ported to the modular engine
@@ -18,7 +19,8 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 | Body (EBM) | ✅ sample-identical to the original |
 | Witch (witch house) | ✅ sample-identical to the original |
 | Dungeon, Folk | source in `legacy/`, next to port |
-| Acid, Big Top Organ, Jungle, Dub, Sigil | only published as artifacts; import, then port |
+| Acid, Jungle, Dub, Sigil | imported into `legacy/` (unverified transcription), next to port |
+| Big Top Organ | only published as an artifact; import, then port |
 
 ## Roadmap
 
