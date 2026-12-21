@@ -11,6 +11,7 @@ import { renderOffline } from '../src/core/render.js';
 import { makeConductor, autoValue, timeline } from '../src/core/conductor.js';
 import { wav, zip, midiFile } from '../src/core/encode.js';
 import { FX } from '../src/fx/meta.js';
+import { MOD } from '../src/mod/meta.js';
 
 const sr = 48000;
 const legacySrc = fs.readFileSync(new URL('../legacy/body/core.js', import.meta.url), 'utf8');
@@ -250,6 +251,44 @@ for (const v of [0, 1]){
   const rt = go(ins('filter', { cut:.1 }), [{t:'remove', id:id0}, {t:'p', id:'ped-filter', k:'cut', v:.5}]); check(rt.bad === 0, 'removing a track with pedals');
   const old = rack.make(name); delete old.tracks[0].ins; const norm = rack.migrate(JSON.parse(JSON.stringify(old))); check(Array.isArray(norm.tracks[0].ins) && norm.tracks[0].ins.length === 0, 'old save loads with no pedals');
   console.log('pedals ok');
+}
+
+// ---- modulation cables ----
+{
+  const name = rack.starters[0][0];
+  const go = (tweak, secs = 3) => {
+    const p = rack.make(name); const e = p.chain[Math.min(2, p.chain.length - 1)]; if (tweak) tweak(p);
+    const h = makeHost(sr, () => {}, registry); projectMessages(p, sectionPat(p, e)).forEach(m => h.handle(m)); h.handle({t:'play'});
+    const n = Math.floor(sr*secs), Lb = new Float32Array(n), Rb = new Float32Array(n); for (let i=0; i<n; i+=128) h.render(Lb.subarray(i, i+128), Rb.subarray(i, i+128), Math.min(128, n - i));
+    return { Lb, Rb, ...stats(Lb, Rb) };
+  };
+  const diff = (a, b) => { let d = 0; for (let i=0; i<a.Lb.length; i++) d = Math.max(d, Math.abs(a.Lb[i] - b.Lb[i]), Math.abs(a.Rb[i] - b.Rb[i])); return d; };
+  const id0 = rack.make(name).tracks[0].id, id1 = rack.make(name).tracks[2].id;   // sequence, and the drum machine
+  const mod = (type, id, params) => p => { (p.mods = p.mods || []).push({ id, type, params:{ ...MOD[type].defaults, ...params } }); };
+  const wire = (...cs) => p => { p.cables = (p.cables || []).concat(cs); };
+  const both = (...fns) => p => fns.forEach(f => f(p));
+  const base = go();
+  check(diff(base, go(mod('lfo', 'l1', {}))) === 0, 'a source with no cable changes nothing');
+  check(diff(base, go(both(mod('lfo', 'l1', {}), wire({ src:'l1', dst:id0, k:'mix.lvl', amt:0 })))) === 0, 'a cable with amount 0 changes nothing');
+  const lv = go(both(mod('lfo', 'l1', { rate:.7 }), wire({ src:'l1', dst:id0, k:'mix.lvl', amt:-.6 })));
+  check(lv.bad === 0 && diff(base, lv) > 0.001, 'LFO on a track level changes the sound'); console.log('cable lfo -> level   ', fmt(base), '->', fmt(lv));
+  const flt = go(both(mod('step-mod', 's1', { v0:1, v4:0, v8:1, v12:0 }), wire({ src:'s1', dst:id1, k:'mix.flt', amt:.8 })));
+  check(flt.bad === 0 && diff(base, flt) > 0.001, 'step mod on a strip filter changes the sound');
+  const fol = go(both(mod('follower', 'f1', { track:id0, gain:.8 }), wire({ src:'f1', dst:id1, k:'mix.lvl', amt:-.7 })));
+  check(fol.bad === 0 && diff(base, fol) > 0.001, 'follower ducks another track');
+  const ped = go(both(p => { p.tracks[0].ins = [{ id:'pf', type:'filter', params:{ cut:.5, res:.3, hp:0 } }]; }, mod('lfo', 'l1', { rate:.6 }), wire({ src:'l1', dst:'pf', k:'cut', amt:.45 })));
+  check(ped.bad === 0 && ped.rms > 0, 'a cable reaches a pedal knob');
+  // taking the cables away restores the knob exactly
+  const drop = (() => { const p = rack.make(name); const e = p.chain[Math.min(2, p.chain.length - 1)]; mod('lfo', 'l1', {})(p); wire({ src:'l1', dst:id0, k:'mix.lvl', amt:-.6 })(p);
+    const h = makeHost(sr, () => {}, registry); projectMessages(p, sectionPat(p, e)).forEach(m => h.handle(m)); h.handle({t:'cables', v:[]}); h.handle({t:'play'});
+    const n = sr*3, Lb = new Float32Array(n), Rb = new Float32Array(n); for (let i=0; i<n; i+=128) h.render(Lb.subarray(i, i+128), Rb.subarray(i, i+128), Math.min(128, n - i)); return { Lb, Rb }; })();
+  check(diff(base, drop) === 0, 'removing the cables restores the plain sound');
+  // a knob moved by hand keeps its value underneath the cable; max amount stays in range
+  const wild = go(both(mod('lfo', 'l1', { rate:1, shape:3 }), wire({ src:'l1', dst:id0, k:'mix.lvl', amt:1 }, { src:'l1', dst:id0, k:'mix.lvl', amt:1 }, { src:'l1', dst:id1, k:'mix.pan', amt:1 })));
+  check(wild.bad === 0 && wild.pk < 4, 'stacked cables stay in range');
+  const oldSave = rack.make(name); delete oldSave.mods; delete oldSave.cables; const norm = rack.migrate(JSON.parse(JSON.stringify(oldSave)));
+  check(Array.isArray(norm.mods) && norm.mods.length === 0 && Array.isArray(norm.cables), 'old save loads with no modulation');
+  console.log('modulation ok');
 }
 console.log(fails ? fails + ' failure(s)' : 'all checks passed');
 process.exit(fails ? 1 : 0);

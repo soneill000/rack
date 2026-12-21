@@ -29,7 +29,7 @@ export function makeConductor(getP, send, hooks = {}){
   }
   function restore(){
     const p = P();
-    for (const k of sentAuto.keys()){ const [id, key] = k.split('|'); const x = id === 'g' ? { params:p.g } : [...p.tracks, ...p.fx].find(y => y.id === id); if (x) send({t:'p', id, k:key, v:x.params[key]}); }
+    for (const k of sentAuto.keys()){ const [id, key] = k.split('|'); const x = id === 'g' ? { params:p.g } : [...p.tracks, ...p.tracks.flatMap(t => t.ins || []), ...p.fx, ...p.master].find(y => y.id === id); if (x) send({t:'p', id, k:key, v:x.params[key]}); }
     sentAuto.clear();
   }
   return {

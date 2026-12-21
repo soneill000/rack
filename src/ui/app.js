@@ -3,7 +3,8 @@ import { $, btn, makeControls } from './controls.js';
 import { PANELS } from '../modules/ui.js';
 import { MODULES } from '../modules/meta.js';
 import { FX } from '../fx/meta.js';
-import { trackDefaults, fxDefaults, clone, newTrack, newFx } from '../core/project.js';
+import { trackDefaults, fxDefaults, clone, newTrack, newFx, newMod } from '../core/project.js';
+import { MOD, STEP_KEYS } from '../mod/meta.js';
 import { projectMessages, sectionPat } from '../core/messages.js';
 import { makeConductor, barPat } from '../core/conductor.js';
 import { arrangePanel } from './arrange.js';
@@ -128,7 +129,7 @@ export function startApp(racks, workletSrc, opts = {}){
   // ----- controls -----
   const C = makeControls({ send, save });
   const G = { id:'g', get params(){ return S.g; }, defaults:{ vol:.75, swing:0, ret:.75, drive:.75 } };
-  const target = x => ({ id:x.id, params:x.params, defaults:(x.type in FX) ? fxDefaults(x) : trackDefaults(x) });
+  const target = x => ({ id:x.id, params:x.params, defaults:(x.type in MOD) ? MOD[x.type].defaults : (x.type in FX) ? fxDefaults(x) : trackDefaults(x) });
 
   // ----- running light -----
   let nowEls = [], nowAt = -1;
@@ -190,9 +191,9 @@ export function startApp(racks, workletSrc, opts = {}){
     const base = R().panels[t.id] || {}, m = MODULES[t.type], i = S.tracks.indexOf(t);
     return { ...base, cls:lookFor(t), no:R().numbers ? (R().numbers[i] || String(i + 1)) : String(i + 1).padStart(2, '0'), sub:base.sub || m.label, short:(t.view && t.view.short) || base.short || m.short };
   }
-  const uid = base => { let n = 1, id = base; const has = id => S.tracks.some(t => t.id === id || (t.ins || []).some(f => f.id === id)) || S.fx.some(f => f.id === id) || S.master.some(f => f.id === id); while (has(id)) id = base + '-' + (++n); return id; };
+  const uid = base => { let n = 1, id = base; const has = id => (S.mods || []).some(m => m.id === id) || S.tracks.some(t => t.id === id || (t.ins || []).some(f => f.id === id)) || S.fx.some(f => f.id === id) || S.master.some(f => f.id === id); while (has(id)) id = base + '-' + (++n); return id; };
   const ids = kind => (kind === 'fx' ? S.fx : kind === 'master' ? S.master : S.tracks).map(x => x.id);
-  function structural(){ build(); save(); }
+  function structural(){ pruneCables(); build(); save(); }
   function addTrack(type, after){
     const m = MODULES[type], n = S.tracks.filter(t => t.type === type).length;
     const t = newTrack(type, uid(type), m.name + (n ? ' ' + (n + 1) : '')); t.view = { cls:(R().lookFor || {})[type] || '' };
@@ -235,6 +236,87 @@ export function startApp(racks, workletSrc, opts = {}){
     w.append(up, dn, dup, rm, duck);
     return w;
   }
+  // ----- modulation: sources (LFO, step mod, follower) and the cables that patch them to knobs -----
+  const ownerName = id => { const t = S.tracks.find(x => x.id === id); if (t) return t.name; for (const x of S.tracks){ const f = (x.ins || []).find(y => y.id === id); if (f) return x.name + ' · ' + FX[f.type].label; }
+    const f = [...S.fx, ...S.master].find(y => y.id === id); if (f) return FX[f.type].label; const m = (S.mods || []).find(y => y.id === id); if (m) return MOD[m.type].label; return id === 'g' ? 'Master' : id; };
+  const sendCables = () => send({t:'cables', v:S.cables.map(c => ({ ...c }))});
+  function markMods(){ for (const k of C.knobs) k.el.classList.toggle('modded', S.cables.some(c => c.dst === k.t.id && c.k === k.key)); }
+  function modBox(m){
+    const def = MOD[m.type], tg = target(m), b = $('div', 'fxbox modbox'), r = $('div', 'grp');
+    b.dataset.mod = m.id;
+    const top = $('div', 'fxtop'), x = btn('fxt', '×', () => { S.mods.splice(S.mods.indexOf(m), 1); send({t:'remove', id:m.id}); structural(); });
+    x.setAttribute('aria-label', 'Remove ' + def.label);
+    top.append($('span', 'lab', def.label), x); b.append(top);
+    for (const [k, label, ckind, opts] of def.controls){
+      if (ckind === 'p') r.append(C.picker(tg, k, label, opts));
+      else if (ckind === 'track'){
+        const f = $('label', 'readout'), sel = $('select'); sel.id = 's-' + m.id + '-track';
+        const o0 = $('option', '', '— pick a track —'); o0.value = ''; sel.append(o0);
+        for (const t of S.tracks){ const o = $('option', '', t.name); o.value = t.id; sel.append(o); }
+        sel.value = m.params.track || ''; sel.addEventListener('change', () => C.setFrom(tg, 'track', sel.value));
+        f.append(sel, $('span', '', label)); r.append(f);
+      } else if (ckind === 'steps'){
+        const row = $('div', 'modsteps');
+        STEP_KEYS.forEach((k2, i) => { const inp = $('input'); inp.type = 'range'; inp.min = 0; inp.max = 1; inp.step = .01; inp.value = m.params[k2]; inp.id = 'mod-step-' + m.id + '-' + i;
+          inp.setAttribute('aria-label', 'Step ' + (i + 1)); inp.addEventListener('input', () => C.setFrom(tg, k2, +inp.value)); row.append(inp); });
+        r.append(row);
+      } else r.append(C.knob(tg, k, label));
+    }
+    b.append(r); return b;
+  }
+  function modPanel(){
+    const v = R().fxPanel;
+    const el = $('section', 'panel mod modulation ' + v.cls), h = $('div', 'head'), pl = $('div', 'plate');
+    pl.append($('span', 'no', 'MOD'), $('h2', '', 'Modulation'), $('i', '', 'patch a source to any knob'));
+    const af = $('label', 'readout'), asel = $('select'); asel.id = 'add-mod';
+    Object.entries(MOD).forEach(([type, d]) => { const o = $('option', '', d.label); o.value = type; asel.append(o); });
+    af.append(asel, $('span', '', 'Source'));
+    const addB = btn('btn', 'Add source', () => { const m = newMod(asel.value, uid(asel.value)); if (m.type === 'follower' && S.tracks[0]) m.params.track = S.tracks[0].id;
+      S.mods.push(m); send({t:'add', kind:'mod', id:m.id, type:m.type, params:{ ...m.params }}); structural(); }); addB.id = 'add-mod-btn';
+    h.append(pl, af, addB);
+    const body = $('div', 'fxbody modbody'); for (const m of S.mods) body.append(modBox(m));
+    // cables
+    const cab = $('div', 'cabbar');
+    const sf = $('label', 'readout'), ssel = $('select'); ssel.id = 'cable-src'; sf.append(ssel, $('span', '', 'From'));
+    const df = $('label', 'readout'), dsel = $('select'); dsel.id = 'cable-dst'; dsel.style.width = '230px'; df.append(dsel, $('span', '', 'To knob'));
+    const fill = () => {
+      const sv = ssel.value, dv = dsel.value; ssel.textContent = ''; dsel.textContent = '';
+      for (const m of S.mods){ const o = $('option', '', MOD[m.type].label + ' · ' + m.id); o.value = m.id; ssel.append(o); }
+      const seen = new Set();
+      for (const k of C.knobs){ const key = k.t.id + '|' + k.key; if (seen.has(key)) continue; seen.add(key);
+        const o = $('option', '', ownerName(k.t.id) + ' · ' + k.label); o.value = key; dsel.append(o); }
+      if ([...ssel.options].some(o => o.value === sv)) ssel.value = sv; if ([...dsel.options].some(o => o.value === dv)) dsel.value = dv;
+    };
+    dsel.addEventListener('pointerdown', fill); dsel.addEventListener('focus', fill); ssel.addEventListener('focus', fill);
+    const addC = btn('btn', 'Patch cable', () => { fill(); if (!ssel.value || !dsel.value) return; const [dst, k] = dsel.value.split('|');
+      if (S.cables.some(c => c.src === ssel.value && c.dst === dst && c.k === k)) return;
+      S.cables.push({ src:ssel.value, dst, k, amt:.5 }); sendCables(); save(); drawCables(); markMods(); }); addC.id = 'cable-add';
+    cab.append(sf, df, addC);
+    const list = $('div', 'mcables');
+    function drawCables(){
+      list.textContent = '';
+      if (!S.cables.length){ list.append($('span', 'lab', S.mods.length ? 'No cables yet: pick a source and a knob, then patch.' : 'Add a source, then patch it to a knob.')); return; }
+      S.cables.forEach((c, i) => {
+        const row = $('div', 'mcable'), kn = C.knobs.find(x => x.t.id === c.dst && x.key === c.k);
+        const m = S.mods.find(x => x.id === c.src);
+        row.append($('span', 'cn', (m ? MOD[m.type].label + ' · ' + m.id : c.src) + ' → ' + ownerName(c.dst) + ' · ' + (kn ? kn.label : c.k)));
+        const amt = $('input'); amt.type = 'range'; amt.min = -1; amt.max = 1; amt.step = .01; amt.value = c.amt; amt.id = 'cable-amt-' + i; amt.setAttribute('aria-label', 'Cable amount');
+        const out = $('span', 'amt', (c.amt*100).toFixed(0) + '%');
+        amt.addEventListener('input', () => { c.amt = +amt.value; out.textContent = (c.amt*100).toFixed(0) + '%'; sendCables(); save(); });
+        const x = btn('fxt', '×', () => { S.cables.splice(i, 1); sendCables(); save(); drawCables(); markMods(); }); x.setAttribute('aria-label', 'Remove cable'); x.id = 'cable-rm-' + i;
+        row.append(amt, out, x); list.append(row);
+      });
+    }
+    el.append(h, body, cab, list); fill(); drawCables(); setTimeout(() => { fill(); drawCables(); markMods(); }, 0);
+    return el;
+  }
+  // drop cables whose source or target is gone
+  function pruneCables(){
+    const dst = new Set(['g', ...S.tracks.flatMap(t => [t.id, ...(t.ins || []).map(f => f.id)]), ...S.fx.map(f => f.id), ...S.master.map(f => f.id), ...S.mods.map(m => m.id)]);
+    const n = S.cables.length; S.cables = S.cables.filter(c => S.mods.some(m => m.id === c.src) && dst.has(c.dst));
+    if (S.cables.length !== n) sendCables();
+  }
+
   // one effect box, built from its control list; used by the effects panel and the pedal strip
   function fxBox(f, mv, rm){
     const def = FX[f.type], tg = target(f), b = $('div', 'fxbox'), r = $('div', 'grp');
@@ -462,7 +544,8 @@ export function startApp(racks, workletSrc, opts = {}){
     nowEls = Array.from({length:16}, () => []); nowAt = -1; hooks.onBoot = new Map(); hooks.onBpm = new Map(); redraw = new Map(); bayDraws = []; C.reset();
     applySkin();
     showModeFns = [];
-    root.append(rail(), filePanel(api), songPanel(), arrangePanel(api), fxPanel(), ...S.tracks.map(trackPanel), addPanel());
+    root.append(rail(), filePanel(api), songPanel(), arrangePanel(api), fxPanel(), modPanel(), ...S.tracks.map(trackPanel), addPanel());
+    markMods();
     const hint = $('p', 'hint'); hint.innerHTML = R().hint; root.append(hint);
   }
   // what the playlist, file and MIDI panels need from the app

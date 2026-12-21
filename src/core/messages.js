@@ -8,6 +8,8 @@ export function projectMessages(p, patOf){
     if (t.ext && t.ext.patch) out.push({t:'msg', id:t.id, m:{t:'patch', v:t.ext.patch.map(c => c.slice())}});
     for (const f of t.ins || []) out.push({t:'add', kind:'insert', track:t.id, id:f.id, type:f.type, params:{ ...f.params }});
   }
+  for (const m of p.mods || []) out.push({t:'add', kind:'mod', id:m.id, type:m.type, params:{ ...m.params }});
+  if ((p.cables || []).length) out.push({t:'cables', v:p.cables.map(c => ({ ...c }))});
   for (const f of p.fx) out.push({t:'add', kind:'fx', id:f.id, type:f.type, params:{ ...f.params }});
   for (const f of p.master || []) out.push({t:'add', kind:'master', id:f.id, type:f.type, params:{ ...f.params }});
   for (const t of p.tracks) out.push({t:'pat', id:t.id, data:patOf(t), now:true});

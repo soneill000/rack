@@ -1,11 +1,14 @@
 // A project (v3): everything needed to rebuild a rack's sound and patterns.
 // { v:3, rack, bpm, skin, mode:'pattern'|'song', g:{vol,swing,ret,drive},
 //   tracks:[{ id, type, name, params, cur, pats:[8], ext?, ins?:[{ id, type, params }] }],   ins = pedals before the channel strip fx:[{ id, type, params }],
+//   mods?:[{ id, type, params }]   modulation sources (lfo, step-mod, follower)
+//   cables?:[{ src, dst, k, amt }]   amt -1..1 added to knob k of target dst, per audio block
 //   chain:[{ p:{ [trackId]: patternIndex | -1 }, bars }],
 //   arr?:{ bars, loop:[a,b]|null, cells:{ [trackId]:[pattern per bar | -1] }, auto:[{ id, k, label, ramp, v:[value per bar | null] }] },
 //   midi?:{ cc:{ [channel:cc]: [id, key] }, clock } }
 import { MODULES, MIX_DEF } from '../modules/meta.js';
 import { FX } from '../fx/meta.js';
+import { MOD } from '../mod/meta.js';
 
 export const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -17,6 +20,7 @@ export function newTrack(type, id, name, params = {}){
   t.ins = [];
   return t;
 }
+export function newMod(type, id, params = {}){ return { id, type, params:{ ...MOD[type].defaults, ...params } }; }
 export function newFx(type, id, params = {}){ return { id, type, params:{ ...FX[type].defaults, ...params } }; }
 
 // defaults a control resets to on double-click
@@ -37,6 +41,8 @@ export function normalize(p, rack){
     t.cur = Math.min(7, Math.max(0, t.cur | 0));
   }
   p.master = p.master || [];
+  p.mods = (p.mods || []).filter(m => MOD[m.type]); for (const m of p.mods) m.params = { ...MOD[m.type].defaults, ...m.params };
+  p.cables = (p.cables || []).filter(c => c && c.src && c.dst && p.mods.some(m => m.id === c.src));
   for (const f of [...p.fx, ...p.master]) f.params = { ...FX[f.type].defaults, ...f.params };
   p.mode = ['song', 'arrange'].includes(p.mode) ? p.mode : 'pattern';
   if (p.arr){ p.arr = { bars:16, loop:null, cells:{}, auto:[], ...p.arr }; if (!p.arr.auto) p.arr.auto = []; }

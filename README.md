@@ -33,8 +33,8 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 7. ✅ **Custom racks** — one studio page with a rack picker; each rack remembers its own project; *Save as my rack*, *New empty rack*, rename, delete; any module from any ported rack can go in any rack. Audio clips are kept in the browser (IndexedDB) and inside saved project files.
 8. **Cables and inserts** — still to do, in this order:
    1. ✅ **Per-track insert effects (pedals)** — a pedal chain on each track, before its channel strip, using the same effect types as the FX bus (a per-track instance of each). Add, remove and reorder like the bus; the strip sits under each module. Several *Filter* pedals per track, plus a three-band *Filter bank*. Pedals are saved as `ins` on each track.
-   2. **Modulation cables** — LFO, envelope and step-mod sources; patch one to any knob (module, strip or effect) with an amount. Off by default, so existing projects and the offline tests stay at ratio 1.000.
+   2. ✅ **Modulation cables** — a *Modulation* panel with LFO, 16-step and follower (track loudness) sources; patch one to any knob (module, strip, pedal or effect) with a ±100% amount. The knob's own value stays underneath and the cable adds to it once per audio block; patched knobs are marked. Off by default, so existing projects and the offline tests stay at ratio 1.000. *Still to come: drawn cables between panels, an envelope source, tempo-synced LFO rates.*
    3. Later: audio cables (module output into another module's input).
-6. 🟡 **Integrations** — Web MIDI: play the focused track from a keyboard, Learn (map knobs to CCs), send clock. Still to do: MIDI clock in, step-recording from MIDI, Web Audio Modules plugins, cables between modules.
+6. 🟡 **Integrations** — Web MIDI: play the focused track from a keyboard, Learn (map knobs to CCs), send clock. Still to do: MIDI clock in, step-recording from MIDI, Web Audio Modules plugins.
 
 Design rules carried from the racks: palette-level inspiration only, no logos or band names, original art; no fascist / runic / military iconography.

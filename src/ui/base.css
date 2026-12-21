@@ -40,3 +40,14 @@
 .pedals{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .pedalbar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
 .pedalrow:empty{display:none}
+/* modulation: sources, cables */
+.modsteps input[type=range],.mcable input[type=range]{accent-color:var(--acc, #c33)}
+.modsteps{display:flex;gap:2px;align-items:flex-end}
+.modsteps input[type=range]{writing-mode:vertical-lr;direction:rtl;width:14px;height:64px;margin:0;padding:0}
+.cabbar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px}
+.mcables{display:grid;gap:4px;margin-top:6px}
+.mcable{display:flex;gap:8px;align-items:center;font-size:12px}
+.mcable .cn{flex:1 1 260px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcable input[type=range]{width:140px}
+.mcable .amt{width:40px;text-align:right}
+.knob.modded .cap{outline:2px dotted var(--acc, #c33);outline-offset:3px}

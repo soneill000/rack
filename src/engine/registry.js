@@ -31,4 +31,7 @@ import chipChannel from '../modules/chip-channel/engine.js';
 import droneBass from '../modules/drone-bass/engine.js';
 import dungeonKit from '../modules/dungeon-kit/engine.js';
 import atmosphere from '../modules/atmosphere/engine.js';
-export const registry = Object.fromEntries([msMono, bodyKit, stab, barkVoice, audioClip, drive, ring, crush, filter, filterBank, chorus, echo, gatedReverb, chopSampler, witchVoice, polyPad, polyLead, sub808, trapKit, pump, blowout, pitchDown, hallReverb, tapeStop, vhs, cassette, ensemble, homeKeys, homePad, chipChannel, droneBass, dungeonKit, atmosphere].map(m => [m.type, m]));
+import lfo from '../mod/lfo.js';
+import stepMod from '../mod/step-mod.js';
+import follower from '../mod/follower.js';
+export const registry = Object.fromEntries([msMono, bodyKit, stab, barkVoice, audioClip, drive, ring, crush, filter, filterBank, chorus, echo, gatedReverb, chopSampler, witchVoice, polyPad, polyLead, sub808, trapKit, pump, blowout, pitchDown, hallReverb, tapeStop, vhs, cassette, ensemble, homeKeys, homePad, chipChannel, droneBass, dungeonKit, atmosphere, lfo, stepMod, follower].map(m => [m.type, m]));
