@@ -176,7 +176,7 @@ export function startApp(racks, workletSrc, opts = {}){
     const main = $('div', 'main'); main.append(...built.main);
     const st = strip(tg); st.append(trackTools(t, view));
     const body = $('div', 'body'); body.append(main, st);
-    el.append(h, body);
+    el.append(h, body, pedals(t));
     function draw(){ bs.forEach((b, i) => b.setAttribute('aria-pressed', i === t.cur)); built.draw(); }
     redraw.set(t.id, draw); draw();
     if (built.redrawBay) bayDraws.push(built.redrawBay);
@@ -190,7 +190,7 @@ export function startApp(racks, workletSrc, opts = {}){
     const base = R().panels[t.id] || {}, m = MODULES[t.type], i = S.tracks.indexOf(t);
     return { ...base, cls:lookFor(t), no:R().numbers ? (R().numbers[i] || String(i + 1)) : String(i + 1).padStart(2, '0'), sub:base.sub || m.label, short:(t.view && t.view.short) || base.short || m.short };
   }
-  const uid = base => { let n = 1, id = base; const has = id => S.tracks.some(t => t.id === id) || S.fx.some(f => f.id === id) || S.master.some(f => f.id === id); while (has(id)) id = base + '-' + (++n); return id; };
+  const uid = base => { let n = 1, id = base; const has = id => S.tracks.some(t => t.id === id || (t.ins || []).some(f => f.id === id)) || S.fx.some(f => f.id === id) || S.master.some(f => f.id === id); while (has(id)) id = base + '-' + (++n); return id; };
   const ids = kind => (kind === 'fx' ? S.fx : kind === 'master' ? S.master : S.tracks).map(x => x.id);
   function structural(){ build(); save(); }
   function addTrack(type, after){
@@ -206,6 +206,7 @@ export function startApp(racks, workletSrc, opts = {}){
   }
   function dupTrack(t){
     const i = S.tracks.indexOf(t), c = clone(t); c.id = uid(t.type); c.name = (t.name + ' 2').slice(0, 24); c.view = { ...(t.view || {}), cls:lookFor(t) };
+    for (const f of c.ins || []) f.id = uid(f.type);
     S.tracks.splice(i + 1, 0, c); for (const e of S.chain) e.p[c.id] = e.p[t.id] ?? -1;
     if (S.arr && S.arr.cells[t.id]) S.arr.cells[c.id] = S.arr.cells[t.id].slice();
     const tp = tapes.get(t.id); if (tp){ tapes.set(c.id, tp); putClip(S.uid, c.id, tp); sendClip(c.id); }
@@ -213,7 +214,7 @@ export function startApp(racks, workletSrc, opts = {}){
   }
   function removeTrack(t){
     S.tracks.splice(S.tracks.indexOf(t), 1); for (const e of S.chain) delete e.p[t.id]; tapes.delete(t.id); delClip(S.uid, t.id);
-    if (S.arr){ delete S.arr.cells[t.id]; S.arr.auto = S.arr.auto.filter(l => l.id !== t.id); }
+    if (S.arr){ delete S.arr.cells[t.id]; const gone = new Set([t.id, ...(t.ins || []).map(f => f.id)]); S.arr.auto = S.arr.auto.filter(l => !gone.has(l.id)); }
     send({t:'remove', id:t.id}); structural();
   }
   function moveIn(list, x, dir, kind){ const i = list.indexOf(x), j = i + dir; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; send({t:'order', kind, ids:ids(kind)}); structural(); }
@@ -233,6 +234,33 @@ export function startApp(racks, workletSrc, opts = {}){
     const duck = C.toggle(target(t), 'mix.duck', 'Duck', 'btn'); duck.setAttribute('aria-label', 'Duck ' + t.name + ' under the sidechain pump');
     w.append(up, dn, dup, rm, duck);
     return w;
+  }
+  // one effect box, built from its control list; used by the effects panel and the pedal strip
+  function fxBox(f, mv, rm){
+    const def = FX[f.type], tg = target(f), b = $('div', 'fxbox'), r = $('div', 'grp');
+    b.dataset.fx = f.id;
+    const top = $('div', 'fxtop'), lt = btn('fxt', '◀', () => mv(-1)), rt = btn('fxt', '▶', () => mv(1)), x = btn('fxt', '×', rm);
+    lt.setAttribute('aria-label', 'Move ' + def.label + ' earlier'); rt.setAttribute('aria-label', 'Move ' + def.label + ' later'); x.setAttribute('aria-label', 'Remove ' + def.label);
+    top.append($('span', 'lab', def.label + (def.master ? ' · whole mix' : '')), lt, rt, x); b.append(top);
+    for (const [k, label, ckind, opts] of def.controls)
+      r.append(ckind === 't' ? C.toggle(tg, k, label, 'btn') : ckind === 'p' ? C.picker(tg, k, label, opts) : ckind === 'hold' ? holdButton(f, label) : C.knob(tg, k, label, ckind === 'hot'));
+    b.append(r); return b;
+  }
+  // pedals: effects on one track, in front of its channel strip
+  function pedals(t){
+    t.ins = t.ins || [];
+    const w = $('div', 'pedals'), row = $('div', 'fxbody pedalrow'); w.dataset.pedals = t.id;
+    const lab = $('span', 'lab', 'Pedals');
+    const af = $('label', 'readout'), asel = $('select'); asel.id = 'add-pedal-' + t.id;
+    Object.entries(FX).filter(([, d]) => !d.master && !d.busOnly).forEach(([type, d]) => { const o = $('option', '', d.label); o.value = type; asel.append(o); });
+    af.append(asel, $('span', '', 'Pedal'));
+    const add = btn('btn', 'Add pedal', () => { const f = newFx(asel.value, uid(asel.value)); t.ins.push(f); send({t:'add', kind:'insert', track:t.id, id:f.id, type:f.type, params:{ ...f.params }}); structural(); });
+    add.id = 'add-pedal-btn-' + t.id; add.setAttribute('aria-label', 'Add pedal to ' + t.name);
+    const bar = $('div', 'pedalbar'); bar.append(lab, af, add);
+    t.ins.forEach((f, i) => row.append(fxBox(f,
+      dir => { const j = i + dir; if (j < 0 || j >= t.ins.length) return; [t.ins[i], t.ins[j]] = [t.ins[j], t.ins[i]]; send({t:'order', kind:'insert', track:t.id, ids:t.ins.map(x => x.id)}); structural(); },
+      () => { t.ins.splice(i, 1); send({t:'remove', id:f.id}); if (S.arr) S.arr.auto = S.arr.auto.filter(l => l.id !== f.id); structural(); })));
+    w.append(bar, row); return w;
   }
   function addPanel(){
     const el = $('section', 'panel mod madd'), h = $('div', 'head'), pl = $('div', 'plate');
@@ -319,17 +347,8 @@ export function startApp(racks, workletSrc, opts = {}){
       (kind === 'master' ? S.master : S.fx).push(f); send({t:'add', kind, id:f.id, type:f.type, params:{ ...f.params }}); structural(); }); addB.id = 'add-fx-btn';
     h.append(pl, af, addB, rst);
     const body = $('div', 'fxbody');
-    const box = (f, list, kind) => {
-      const def = FX[f.type], tg = target(f), b = $('div', 'fxbox'), r = $('div', 'grp');
-      b.dataset.fx = f.id;
-      const top = $('div', 'fxtop'), lt = btn('fxt', '◀', () => moveIn(list, f, -1, kind)), rt = btn('fxt', '▶', () => moveIn(list, f, 1, kind)),
-        x = btn('fxt', '×', () => { list.splice(list.indexOf(f), 1); send({t:'remove', id:f.id}); if (S.arr) S.arr.auto = S.arr.auto.filter(l => l.id !== f.id); structural(); });
-      lt.setAttribute('aria-label', 'Move ' + def.label + ' earlier'); rt.setAttribute('aria-label', 'Move ' + def.label + ' later'); x.setAttribute('aria-label', 'Remove ' + def.label);
-      top.append($('span', 'lab', def.label + (def.master ? ' · whole mix' : '')), lt, rt, x); b.append(top);
-      for (const [k, label, ckind, opts] of def.controls)
-        r.append(ckind === 't' ? C.toggle(tg, k, label, 'btn') : ckind === 'p' ? C.picker(tg, k, label, opts) : ckind === 'hold' ? holdButton(f, label) : C.knob(tg, k, label, ckind === 'hot'));
-      b.append(r); body.append(b);
-    };
+    const box = (f, list, kind) => body.append(fxBox(f, dir => moveIn(list, f, dir, kind),
+      () => { list.splice(list.indexOf(f), 1); send({t:'remove', id:f.id}); if (S.arr) S.arr.auto = S.arr.auto.filter(l => l.id !== f.id); structural(); }));
     for (const f of S.fx) box(f, S.fx, 'fx');
     const out = $('div', 'fxbox'), r = $('div', 'grp'); out.append($('span', 'lab', 'Out')); r.append(C.knob(G, 'ret', 'Return')); out.append(r); body.append(out);
     for (const f of S.master) box(f, S.master, 'master');

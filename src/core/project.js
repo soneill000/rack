@@ -1,6 +1,6 @@
 // A project (v3): everything needed to rebuild a rack's sound and patterns.
 // { v:3, rack, bpm, skin, mode:'pattern'|'song', g:{vol,swing,ret,drive},
-//   tracks:[{ id, type, name, params, cur, pats:[8], ext? }], fx:[{ id, type, params }],
+//   tracks:[{ id, type, name, params, cur, pats:[8], ext?, ins?:[{ id, type, params }] }],   ins = pedals before the channel strip fx:[{ id, type, params }],
 //   chain:[{ p:{ [trackId]: patternIndex | -1 }, bars }],
 //   arr?:{ bars, loop:[a,b]|null, cells:{ [trackId]:[pattern per bar | -1] }, auto:[{ id, k, label, ramp, v:[value per bar | null] }] },
 //   midi?:{ cc:{ [channel:cc]: [id, key] }, clock } }
@@ -14,6 +14,7 @@ export function newTrack(type, id, name, params = {}){
   const m = MODULES[type];
   const t = { id, type, name, params:{ ...m.defaults(), ...MIX_DEF, ...params }, cur:0, pats:Array.from({length:8}, () => m.emptyPattern()) };
   if (m.ext) t.ext = m.ext();
+  t.ins = [];
   return t;
 }
 export function newFx(type, id, params = {}){ return { id, type, params:{ ...FX[type].defaults, ...params } }; }
@@ -32,6 +33,7 @@ export function normalize(p, rack){
     t.params = { ...m.defaults(), ...MIX_DEF, ...t.params };
     while (t.pats.length < 8) t.pats.push(m.emptyPattern());
     if (m.ext) t.ext = { ...m.ext(), ...(t.ext || {}) };
+    t.ins = (t.ins || []).filter(f => FX[f.type]); for (const f of t.ins) f.params = { ...FX[f.type].defaults, ...f.params };
     t.cur = Math.min(7, Math.max(0, t.cur | 0));
   }
   p.master = p.master || [];

@@ -10,6 +10,7 @@ import { starter } from '../src/racks/body/legacy.js';
 import { renderOffline } from '../src/core/render.js';
 import { makeConductor, autoValue, timeline } from '../src/core/conductor.js';
 import { wav, zip, midiFile } from '../src/core/encode.js';
+import { FX } from '../src/fx/meta.js';
 
 const sr = 48000;
 const legacySrc = fs.readFileSync(new URL('../legacy/body/core.js', import.meta.url), 'utf8');
@@ -212,6 +213,43 @@ for (const v of [0, 1]){
   const p = dungeon.migrate(JSON.parse(JSON.stringify(S))), tr = Object.fromEntries(p.tracks.map(t => [t.id, t])), fx = Object.fromEntries(p.fx.map(f => [f.id, f]));
   check(p && p.rack === 'dungeon' && p.bpm === 60 && fx.hall.params.level === .9 && tr.drums.params['mute.2'] === 1 && tr.drums.params['mix.snd'] === .66 && tr.keys.cur === 3
     && tr.keys.params.inst === 7 && tr.atmos.params.len === 1 && p.skin === 'keller' && p.master[0].type === 'cassette' && p.chain[1].p.keys === 1, 'dungeon old save migrates');
+}
+
+// ---- pedals (per-track inserts) ----
+{
+  const name = rack.starters[0][0];
+  const go = (tweak, msgs, secs = 3) => {
+    const p = rack.make(name); const e = p.chain[Math.min(2, p.chain.length - 1)]; if (tweak) tweak(p);
+    const h = makeHost(sr, () => {}, registry); projectMessages(p, sectionPat(p, e)).forEach(m => h.handle(m)); (msgs || []).forEach(m => h.handle(m)); h.handle({t:'play'});
+    const n = Math.floor(sr*secs), Lb = new Float32Array(n), Rb = new Float32Array(n); for (let i=0; i<n; i+=128) h.render(Lb.subarray(i, i+128), Rb.subarray(i, i+128), Math.min(128, n - i));
+    return { Lb, Rb, ...stats(Lb, Rb) };
+  };
+  const diff = (a, b) => { let d = 0; for (let i=0; i<a.Lb.length; i++) d = Math.max(d, Math.abs(a.Lb[i] - b.Lb[i]), Math.abs(a.Rb[i] - b.Rb[i])); return d; };
+  const first = p => p.tracks[0].id;
+  const ins = (type, params) => p => { p.tracks[0].ins = [{ id:'ped-' + type, type, params:{ ...FX[type].defaults, ...params } }]; };
+  const base = go();
+  check(diff(base, go(ins('filter', {}))) === 0, 'open filter pedal is a bypass');
+  check(diff(base, go(ins('filter-bank', {}))) === 0, 'flat filter bank is a bypass');
+  const closed = go(ins('filter', { cut:.15, res:0 }));
+  check(closed.bad === 0 && closed.rms < base.rms, 'closed filter pedal quietens the mix'); console.log('pedal closed filter', fmt(base), '->', fmt(closed));
+  const bank = go(ins('filter-bank', { low:0, mid:.5, high:.5 }));
+  check(bank.bad === 0 && diff(base, bank) > 0, 'filter bank low cut changes the sound'); console.log('pedal filter bank   ', fmt(bank));
+  for (const type of ['drive', 'crush', 'ring', 'chorus', 'echo', 'gated-reverb', 'hall-reverb', 'blowout', 'pitch-down']){
+    const r = go(ins(type, Object.fromEntries(Object.entries(FX[type].defaults).map(([k, v]) => [k, typeof v === 'number' && v <= 1 ? 1 : v]))));
+    check(r.bad === 0 && r.pk > 0, type + ' pedal at max makes sound without NaN');
+  }
+  // two pedals in series differ from either alone; reordering and removing at runtime
+  const two = go(p => { p.tracks[0].ins = [{ id:'a', type:'filter', params:{ cut:.3, res:.2, hp:0 } }, { id:'b', type:'drive', params:{ amount:.8 } }]; });
+  check(two.bad === 0 && diff(base, two) > 0, 'two pedals in series');
+  const removed = go(ins('filter', { cut:.15 }), [{t:'remove', id:'ped-filter'}]);
+  check(diff(base, removed) === 0, 'removing a pedal restores the plain sound');
+  const id0 = first(rack.make(name));
+  const reorder = go(p => { p.tracks[0].ins = [{ id:'a', type:'drive', params:{ amount:.8 } }, { id:'b', type:'filter', params:{ cut:.3, res:.2, hp:0 } }]; }, [{t:'order', kind:'insert', track:id0, ids:['b', 'a']}]);
+  check(reorder.bad === 0 && diff(two, reorder) === 0, 'insert order message reorders the chain');
+  // removing a track takes its pedals with it; old saves load with no pedals
+  const rt = go(ins('filter', { cut:.1 }), [{t:'remove', id:id0}, {t:'p', id:'ped-filter', k:'cut', v:.5}]); check(rt.bad === 0, 'removing a track with pedals');
+  const old = rack.make(name); delete old.tracks[0].ins; const norm = rack.migrate(JSON.parse(JSON.stringify(old))); check(Array.isArray(norm.tracks[0].ins) && norm.tracks[0].ins.length === 0, 'old save loads with no pedals');
+  console.log('pedals ok');
 }
 console.log(fails ? fails + ' failure(s)' : 'all checks passed');
 process.exit(fails ? 1 : 0);

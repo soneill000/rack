@@ -36,3 +36,7 @@
 .rackpick select{min-width:170px}
 .rackpick input[type=text]{height:30px;padding:0 8px;font:inherit;background:var(--glass, #fff);color:var(--glassink, inherit);border:1px solid var(--line, #888);border-radius:var(--radius, 0)}
 .rackpick [hidden]{display:none}
+/* pedals: effects on a single track, under its module */
+.pedals{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.pedalbar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.pedalrow:empty{display:none}

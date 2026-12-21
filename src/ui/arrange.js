@@ -33,7 +33,8 @@ export function arrangePanel(api){
   // ----- automation lane picker -----
   const af = $('label', 'readout'), asel = $('select'); asel.id = 'auto-param'; asel.style.width = '220px';
   af.append(asel, $('span', '', 'Automate'));
-  const nameOf = id => id === 'g' ? 'Master' : (S().tracks.find(t => t.id === id) || {}).name || (FX[(S().fx.find(f => f.id === id) || {}).type] || {}).label || id;
+  const nameOf = id => id === 'g' ? 'Master' : (S().tracks.find(t => t.id === id) || {}).name || (FX[(S().fx.find(f => f.id === id) || {}).type] || {}).label
+    || (() => { for (const t of S().tracks){ const f = (t.ins || []).find(x => x.id === id); if (f) return t.name + ' · ' + FX[f.type].label; } })() || id;
   function fillPicker(){
     asel.textContent = '';
     const seen = new Set();
