@@ -1,7 +1,9 @@
 """Browser checks for a built rack (default dist/body.html): song chain, LEDs, edits, presets, patch bay,
 kit relabel, save/reload, migration of an old save, skins, phone width. Screenshots go to tests/out/.
-    python3 tests/browser.py [dist/body.html] [--shots]"""
-import asyncio, json, os, sys
+Given dist/dungeon.html it runs the Dungeon Rack's checks instead.
+    python3 tests/browser.py [dist/body.html | dist/dungeon.html] [--shots]"""
+import asyncio, json, os, sys, pathlib
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')   # Windows consoles
 from playwright.async_api import async_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 page_path = next((a for a in sys.argv[1:] if not a.startswith('--')), 'dist/body.html')
@@ -20,7 +22,7 @@ async def main():
         errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'fonts' not in m.text and 'ERR_' not in m.text else None)
-        url = 'file://' + os.path.join(ROOT, page_path)
+        url = pathlib.Path(ROOT, page_path).as_uri()
         await pg.goto(url); await pg.wait_for_timeout(600)
         check(await pg.locator('section.panel').count() == 10, 'ten panels (file, song, playlist, fx, five tracks, add-a-module)')
 
@@ -191,10 +193,13 @@ async def main():
         pg = await b.new_page(viewport={'width':1200, 'height':900}); errs3 = []
         pg.on('pageerror', lambda e: errs3.append(str(e)))
         pg.on('console', lambda m: errs3.append(m.text) if m.type == 'error' and 'fonts' not in m.text and 'ERR_' not in m.text else None)
-        surl = 'file://' + os.path.join(ROOT, 'dist/studio.html')
+        surl = pathlib.Path(ROOT, 'dist/studio.html').as_uri()
         await pg.goto(surl); await pg.evaluate('localStorage.clear(); indexedDB.deleteDatabase("rack-audio")'); await pg.reload(); await pg.wait_for_timeout(500)
         opts = await pg.eval_on_selector_all('#rack-pick option', 'os => os.map(o => o.value)')
-        check('body' in opts and 'witch' in opts, f'studio lists the racks ({opts})')
+        check('body' in opts and 'witch' in opts and 'dungeon' in opts, f'studio lists the racks ({opts})')
+        await pg.select_option('#rack-pick', 'dungeon'); await pg.wait_for_timeout(500)
+        check(await pg.evaluate('document.documentElement.dataset.rack') == 'dungeon' and await pg.locator('section[data-track="atmos"]').count() == 1
+              and await pg.locator('.scene > .s-dungeon').evaluate('e => getComputedStyle(e).display') == 'inline', 'switch to the Dungeon Rack (scene drawn)')
         await pg.select_option('#rack-pick', 'witch'); await pg.wait_for_timeout(500)
         check(await pg.evaluate('document.documentElement.dataset.rack') == 'witch' and await pg.locator('section[data-track="drag"]').count() == 1, 'switch to the Witch Rack')
         await pg.select_option('#starter', 'howls'); await pg.click('#load-starter'); await pg.click('#load-starter')
@@ -251,4 +256,119 @@ async def main():
         await b.close()
     print(f'{len(fails)} failure(s)' if fails else 'all browser checks passed')
     sys.exit(1 if fails else 0)
-asyncio.run(main())
+def tone_wav():
+    import wave, struct, math
+    path = os.path.join(OUT, 'tone.wav')
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+        w.writeframes(b''.join(struct.pack('<h', int(9000*math.sin(i*0.06))) for i in range(44100)))
+    return path
+
+# ----- the Dungeon Rack page -----
+async def dungeon():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
+        pg = await b.new_page(viewport={'width':1200, 'height':900})
+        errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'fonts' not in m.text and 'ERR_' not in m.text else None)
+        url = pathlib.Path(ROOT, page_path).as_uri()
+        await pg.goto(url); await pg.evaluate('localStorage.clear(); indexedDB.deleteDatabase("rack-audio")'); await pg.reload(); await pg.wait_for_timeout(600)
+        check(await pg.locator('section.panel').count() == 11, 'eleven panels (file, song, playlist, fx, six tracks, add-a-module)')
+        st = await pg.evaluate('window.rack.project')
+        check([t['type'] for t in st['tracks']] == ['home-keys','home-pad','chip-channel','drone-bass','dungeon-kit','atmosphere'], 'six Dungeon modules')
+        check([f['type'] for f in st['fx']] == ['crush','filter','ensemble','echo','hall-reverb'] and [f['type'] for f in st['master']] == ['cassette'], 'the Vault: bus effects and the cassette')
+        nos = await pg.eval_on_selector_all('section[data-track] .plate .no', 'es => es.map(e => e.textContent)')
+        check(nos == ['I','II','III','IV','V','VI'], f'roman numerals ({nos})')
+        check(await pg.locator('#s-echo-time option[value="12"]').count() == 1, 'echo offers 3/4')
+
+        # starter + song chain (Keller: 126 bpm, first section 2 bars = 3.8 s)
+        await pg.select_option('#starter', 'keller'); await pg.click('#load-starter'); await pg.click('#load-starter')
+        await pg.click('#play'); await pg.wait_for_timeout(4700)
+        cur = await pg.eval_on_selector_all('.entry', 'es => es.findIndex(e => e.classList.contains("cur"))')
+        check(cur == 1, f'song chain advanced to section 2 (got {cur + 1})')
+        lit = await pg.eval_on_selector_all('.led.now', 'e => e.length')
+        check(lit >= 6, f'step LEDs lit on every grid ({lit})')
+        await pg.click('#play'); await pg.wait_for_timeout(200)
+
+        # Pad: G major brush at step 3
+        pad = pg.locator('section[data-track="pad"]')
+        await pad.locator('.keys .pk').nth(7).click(); await pg.select_option('#quality-pad', '0')
+        await pad.locator('.grid .cell').nth(2).click()
+        check(await pad.locator('.grid .cell').nth(2).inner_text() == 'G', 'pad chord brush places G major')
+        # Keys: step 3, A
+        keys = pg.locator('section[data-track="keys"]')
+        await keys.locator('.grid .cell').nth(2).click(); await keys.locator('.keys .pk').nth(9).click()
+        check((await keys.locator('.grid .cell').nth(2).inner_text()).startswith('A'), 'note entry on Keys')
+        # voice preset follows the picker
+        await pg.select_option('#s-keys-inst', '6')
+        kp = await pg.evaluate('window.rack.project.tracks[0].params')
+        check(kp['inst'] == 6 and kp['att'] == 0 and kp['tone'] == .6, 'Keys voice loads its preset (harpsichord)')
+        # kits relabel lanes
+        await pg.select_option('#s-drums-kit', '2')
+        lanes = await pg.locator('section[data-track="drums"] .lane .nm').all_text_contents()
+        check(lanes[0] == 'Kick' and lanes[5] == 'Blip', f'8-bit kit relabels lanes ({lanes})')
+        await pg.select_option('#s-drums-kit', '0')
+        lanes = await pg.locator('section[data-track="drums"] .lane .nm').all_text_contents()
+        dp = await pg.evaluate('window.rack.project.tracks[4].params')
+        check(lanes[0] == 'War drum' and lanes[6] == 'Gong' and dp['dark'] == .3, f'war drums kit relabels and loads its settings ({lanes[0]}, {lanes[6]})')
+        hits = pg.locator('section[data-track="drums"] .hit')
+        await hits.nth(16*4 + 1).click(); c1 = await hits.nth(16*4 + 1).get_attribute('class')
+        await hits.nth(16*4 + 1).click(); c2 = await hits.nth(16*4 + 1).get_attribute('class')
+        check('loud' in c1 and 'soft' in c2, 'drum step cycles loud → soft')
+        # Atmosphere: slice brush 3 at step 1, then a tape
+        at = pg.locator('section[data-track="atmos"]')
+        await at.locator('.keys .pk').nth(2).click(); await at.locator('.grid .cell').nth(0).click()
+        check(await at.locator('.grid .cell').nth(0).inner_text() == '3', 'atmosphere slice painted')
+        await pg.set_input_files('#tape-atmos', tone_wav()); await pg.wait_for_timeout(600)
+        check('tone.wav' in ' '.join(await at.locator('.note').all_text_contents()), 'tape loads into the Atmosphere')
+        # knob drag
+        k = pg.locator('#k-keys-tone'); await k.scroll_into_view_if_needed(); bb = await k.bounding_box()
+        await pg.mouse.move(bb['x'] + bb['width']/2, bb['y'] + 15); await pg.mouse.down(); await pg.mouse.move(bb['x'] + bb['width']/2, bb['y'] + 70); await pg.mouse.up()
+        v = await pg.evaluate('window.rack.project.tracks[0].params.tone')
+        check(v < 0.4, f'dragging Keys tone down ({v:.2f})')
+        # save + reload keeps edits (and the tape)
+        await pg.wait_for_timeout(700); await pg.reload(); await pg.wait_for_timeout(900)
+        st = await pg.evaluate('window.rack.project')
+        tr = {t['id']: t for t in st['tracks']}
+        check(tr['keys']['params']['tone'] < 0.4 and tr['keys']['params']['inst'] == 6 and tr['atmos']['pats'][tr['atmos']['cur']]['v'][0] == 3, 'edits survive a reload')
+        check('tone.wav' in ' '.join(await pg.locator('section[data-track="atmos"] .note').all_text_contents()), 'tape survives a reload')
+
+        # an old Dungeon Rack save (v1, flat keys) migrates
+        await pg.evaluate('localStorage.clear()')
+        empty = lambda key, n: {key: [0]*n}
+        legacy_state = {'v':1, 'bpm':66, 'skin':'keller', 'mode':'song',
+            'params':{'k.inst':7, 'k.tone':.6, 'p.reg':-1, 'ch.wave':3, 'bs.inst':2, 'dr.kit':1, 'dr.timp':41, 'at.tex':6, 'fx.hall':.8, 'fx.wow':.1, 'g.dtime':12, 'fx.ret':.5, 'dm.3':1, 'm4.snd':.66, 'm0.lvl':.4},
+            'dev':[{'cur':2, 'pats':[{'n':[62]+[-1]*15}]*8}, {'cur':0, 'pats':[{'r':[3]+[0]*15, 'q':[1]+[0]*15}]*8}, {'cur':0, 'pats':[empty('n', 16)]*8},
+                   {'cur':1, 'pats':[{'n':[38]*16}]*8}, {'cur':0, 'pats':[{'l':[[2]+[0]*15]*7}]*8}, {'cur':0, 'pats':[empty('v', 16)]*8}],
+            'chain':[{'p':[2,0,-1,1,0,-1], 'bars':2}]}
+        await pg.evaluate(f'localStorage.setItem("dungeonrack.v1", {json.dumps(json.dumps(legacy_state))})')
+        await pg.reload(); await pg.wait_for_timeout(600)
+        st = await pg.evaluate('window.rack.project')
+        tr = {t['id']: t for t in st['tracks']}; fx = {f['id']: f for f in st['fx']}
+        ok = (st['bpm'] == 66 and tr['keys']['params']['inst'] == 7 and tr['keys']['params']['att'] == .2 and tr['pad']['params']['reg'] == -1 and tr['chip']['params']['wave'] == 3
+              and tr['drums']['params']['kit'] == 1 and tr['drums']['params']['timp'] == 41 and tr['drums']['params']['mute.3'] == 1 and tr['drums']['params']['mix.snd'] == .66
+              and tr['keys']['params']['mix.lvl'] == .4 and tr['atmos']['params']['tex'] == 6 and fx['hall']['params']['level'] == .8 and fx['echo']['params']['time'] == 12
+              and st['master'][0]['params']['wow'] == .1 and st['g']['ret'] == .5 and tr['keys']['cur'] == 2 and st['chain'][0]['p']['bass'] == 1 and st['chain'][0]['p']['chip'] == -1
+              and await pg.evaluate('document.documentElement.dataset.skin') == 'keller')
+        check(ok, 'old v1 save migrates (tempo, voices, kit, mutes, mix, effects, chain, skin)')
+        lanes = await pg.locator('section[data-track="drums"] .lane .nm').all_text_contents()
+        check(lanes[1] == 'Clap' and await pg.locator('#s-echo-time').input_value() == '12', 'migrated kit labels and echo time shown')
+
+        # skins: each one draws its own scene
+        await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_timeout(400)
+        for sk, g in [('dungeon','dungeon'), ('kvlt','kvlt'), ('keller','keller'), ('quest','quest'), ('crypt8','crypt')]:
+            await pg.select_option('#skin', sk); await pg.wait_for_timeout(200)
+            shown = await pg.eval_on_selector_all('.scene > g', 'gs => gs.filter(g => getComputedStyle(g).display !== "none").map(g => g.getAttribute("class"))')
+            check(shown == ['s-' + g], f'{sk} skin shows its scene ({shown})')
+            if SHOTS: await pg.screenshot(path=os.path.join(OUT, f'dungeon-{sk}.png'), full_page=True)
+        await pg.set_viewport_size({'width':390, 'height':800}); await pg.wait_for_timeout(250)
+        sw = await pg.evaluate('document.documentElement.scrollWidth')
+        check(sw <= 390, f'no sideways scroll on a phone ({sw}px)')
+        check(not errs, 'no console errors ' + ('' if not errs else str(errs[:3])))
+        await b.close()
+    print(f'{len(fails)} failure(s)' if fails else 'all browser checks passed')
+    sys.exit(1 if fails else 0)
+
+if 'dungeon' in os.path.basename(page_path): asyncio.run(dungeon())
+else: asyncio.run(main())

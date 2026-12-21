@@ -5,9 +5,10 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scopeCss } from './scope-css.mjs';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), watch = args.includes('--watch');
 const only = args.filter(a => !a.startsWith('--'));
 const rd = f => fs.readFileSync(path.join(root, f), 'utf8');

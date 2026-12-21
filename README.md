@@ -18,7 +18,8 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 |---|---|
 | Body (EBM) | ✅ sample-identical to the original |
 | Witch (witch house) | ✅ sample-identical to the original |
-| Dungeon, Folk | source in `legacy/`, next to port |
+| Dungeon | ✅ sample-identical to the original (the ✠ in two titles became ❦) |
+| Folk | source in `legacy/`, next to port |
 | Acid, Jungle, Dub, Sigil | imported into `legacy/` (unverified transcription), next to port |
 | Big Top Organ | only published as an artifact; import, then port |
 
@@ -30,7 +31,10 @@ Browser grooveboxes ("racks") for genre-specific live production — and the sta
 4. ✅ **Export** — faster-than-real-time render of one pass (patterns / song chain / playlist or its loop) to WAV, stems as a ZIP of WAVs, Standard MIDI File (drums on channel 10); project save / open as JSON.
 5. ✅ **Audio tracks** — an Audio module: load a file or record from an input in time with the rack (latency-compensated, trimmed to whole bars, placed in the playlist). Recording needs the page opened outside a Claude artifact. *Audio is not yet saved inside projects.*
 7. ✅ **Custom racks** — one studio page with a rack picker; each rack remembers its own project; *Save as my rack*, *New empty rack*, rename, delete; any module from any ported rack can go in any rack. Audio clips are kept in the browser (IndexedDB) and inside saved project files.
-8. **Cables between modules** — still to do.
+8. **Cables and inserts** — still to do, in this order:
+   1. **Per-track insert effects** — a pedal chain on each track, before its channel strip, using the same effect types as the FX bus (a per-track instance of each). Add, remove and reorder like the bus. This also gives multiple filters per track, so *Filter* (and a multi-band filter bank) become ordinary insert types rather than one module.
+   2. **Modulation cables** — LFO, envelope and step-mod sources; patch one to any knob (module, strip or effect) with an amount. Off by default, so existing projects and the offline tests stay at ratio 1.000.
+   3. Later: audio cables (module output into another module's input).
 6. 🟡 **Integrations** — Web MIDI: play the focused track from a keyboard, Learn (map knobs to CCs), send clock. Still to do: MIDI clock in, step-recording from MIDI, Web Audio Modules plugins, cables between modules.
 
 Design rules carried from the racks: palette-level inspiration only, no logos or band names, original art; no fascist / runic / military iconography.

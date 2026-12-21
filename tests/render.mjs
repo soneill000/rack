@@ -153,5 +153,65 @@ for (const v of [0, 1]){
       if (so.rms < 1e-4 && sn.rms < 1e-4) return; const q = sn.rms/so.rms; if (!(Math.abs(q - 1) <= 0.005)) console.log('    ', id, 'old', fmt(so), 'new', fmt(sn), 'bad', so.bad, sn.bad); check(Math.abs(q - 1) < 0.03, `witch ${name} ${id} level`); });
   }
 }
+// ----- Dungeon Rack: new modules vs the original engine, per starter, per track, per voice and kit, and at the extremes -----
+// Both engines get the same original state (the new one through convert.js), and every sample is compared.
+{
+  const dungeon = (await import('../src/racks/dungeon/rack.js')).default;
+  const { starter:dStarter } = await import('../src/racks/dungeon/legacy.js');
+  const { fromLegacy } = await import('../src/racks/dungeon/convert.js');
+  const { normalize } = await import('../src/core/project.js');
+  const DL = new Function(fs.readFileSync(new URL('../legacy/dungeon/core.js', import.meta.url), 'utf8') + ';return { makeEngine };')();
+  const IDS = ['keys', 'pad', 'chip', 'bass', 'drums', 'atmos'];
+  const tape = new Float32Array(sr*2); for (let i=0; i<tape.length; i++) tape[i] = Math.sin(i*0.031)*Math.sin(i*0.0007)*0.6;
+  const bufs = (render, secs) => { const n = Math.floor(sr*secs), Lb = new Float32Array(n), Rb = new Float32Array(n); for (let i=0; i<n; i+=128) render(Lb.subarray(i, i+128), Rb.subarray(i, i+128), Math.min(128, n - i)); return [Lb, Rb]; };
+  // the 8-bit kit's crash decays on Math.random() (as in the original); give both engines the same sequence
+  const realRandom = Math.random, seedRandom = () => { let x = 12345; Math.random = () => (x = (x*1103515245 + 12345) >>> 0)/4294967296; };
+  function both(name, sec, tweak, secs, withTape){
+    seedRandom();
+    const S = dStarter(name); if (tweak) tweak(S); const e = S.chain[Math.min(sec, S.chain.length - 1)];
+    const eng = DL.makeEngine(sr, () => {}); for (const k in S.params) eng.handle({t:'p', k, v:S.params[k]}); eng.handle({t:'bpm', v:S.bpm});
+    if (withTape) eng.handle({t:'buf', data:tape});
+    e.p.forEach((ix, d) => eng.handle({t:'pat', d, data:ix < 0 ? null : S.dev[d].pats[ix], now:true})); eng.handle({t:'play'});
+    const [aL, aR] = bufs((a, b, n) => eng.render(a, b, n), secs);
+    const p = normalize(fromLegacy(S), dungeon), pe = p.chain[Math.min(sec, p.chain.length - 1)];
+    const h = makeHost(sr, () => {}, registry); projectMessages(p, sectionPat(p, pe)).forEach(m => h.handle(m));
+    if (withTape) h.handle({t:'msg', id:'atmos', m:{t:'buf', data:tape}});
+    seedRandom(); h.handle({t:'play'});
+    const [bL, bR] = bufs((a, b, n) => h.render(a, b, n), secs);
+    Math.random = realRandom;
+    let diff = 0; for (let i=0; i<aL.length; i++) diff = Math.max(diff, Math.abs(aL[i] - bL[i]), Math.abs(aR[i] - bR[i]));
+    return { a:stats(aL, aR), b:stats(bL, bR), diff };
+  }
+  const same = (r, msg) => { check(r.b.bad === 0 && r.diff < 1e-6 && (r.a.rms < 1e-6 || Math.abs(r.b.rms/r.a.rms - 1) < 0.0005), `${msg} (max diff ${r.diff.toExponential(1)})`); return r; };
+  for (const [name] of dungeon.starters){
+    const r = same(both(name, 2, null, 5), 'dungeon ' + name + ' mix');
+    console.log('dungeon', name.padEnd(10), 'old', fmt(r.a), '| new', fmt(r.b), '| ratio', (r.b.rms/r.a.rms).toFixed(3), '| max diff', r.diff.toExponential(1));
+    IDS.forEach((id, d) => { const q = both(name, 2, S => { S.params['m'+d+'.solo'] = 1; }, 2.5); if (q.a.rms < 1e-4 && q.b.rms < 1e-4) return;
+      console.log('   ', id.padEnd(6), 'ratio', (q.b.rms/q.a.rms).toFixed(3), '| max diff', q.diff.toExponential(1)); same(q, `dungeon ${name} ${id}`); });
+  }
+  // every Keys / Pad voice, every bass voice, every kit, every texture, the tape slices, with the song's other sections
+  const sweep = [];
+  for (let i=0; i<10; i++) sweep.push(['keys voice ' + i, 'crypt', 1, S => { Object.assign(S.params, { 'k.inst':i, 'p.inst':i }); }]);
+  for (let i=0; i<5; i++) sweep.push(['bass voice ' + i, 'keller', 2, S => { S.params['bs.inst'] = i; }]);
+  for (let k=0; k<4; k++) sweep.push(['kit ' + k, 'keller', 3, S => { S.params['dr.kit'] = k; S.dev[4].pats[S.chain[3].p[4]].l[6] = [2,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0]; }]);
+  for (let t=0; t<8; t++) sweep.push(['texture ' + t, 'winter', 2, S => { S.params['at.tex'] = t; S.params['at.motion'] = .9; }]);
+  for (const [w, a] of [[0, 1], [2, 3], [3, 6]]) sweep.push([`chip wave ${w} arp ${a}`, 'quest', 2, S => { Object.assign(S.params, { 'ch.wave':w, 'ch.arp':a, 'ch.glide':.4, 'ch.pwm':w === 2 ? .6 : 0 }); }]);
+  sweep.push(['tape slices', 'blackmetal', 2, S => { S.params['at.rev'] = 1; S.params['at.pitch'] = .3; S.dev[5].pats[2].v = [1,0,3,0, 5,0,0,2, 8,0,0,0, 4,0,6,0]; }, true]);
+  sweep.push(['moan slices', 'blackmetal', 2, S => { S.dev[5].pats[2].v = [1,0,3,0, 5,0,0,2, 8,0,0,0, 4,0,6,0]; }]);
+  sweep.push(['echo 3/4 at 40 bpm', 'crypt', 2, S => { S.bpm = 40; S.params['g.dtime'] = 12; S.params['fx.dlv'] = .8; }]);
+  sweep.push(['filter hp, crush, swing', 'comfy', 3, S => { Object.assign(S.params, { 'fx.cut':.4, 'fx.hp':1, 'fx.res':.7, 'fx.crush':.6, 'g.swing':.6, 'm2.flt':.2, 'm3.flt':.8 }); }]);
+  for (const [label, name, sec, tw, tp] of sweep){ const r = same(both(name, sec, tw, 3, tp), 'dungeon ' + label); console.log('    ', label.padEnd(24), 'rms', r.b.rms.toFixed(4), '| ratio', (r.b.rms/(r.a.rms || 1)).toFixed(3), '| max diff', r.diff.toExponential(1)); }
+  // extremes: every continuous knob at 0 and at 1 (discrete pickers and mutes left alone)
+  const DISCRETE = /\.(inst|chord|reg|wave|arp|aspd|kit|timp|tex|mute|solo)$|^dm\.|^g\.dtime$/;
+  for (const v of [0, 1]){
+    const r = both('keller', 2, S => { for (const k in S.params) if (!DISCRETE.test(k)) S.params[k] = v; }, 3);
+    console.log('dungeon extreme', v, fmt(r.b), '| max diff', r.diff.toExponential(1)); check(r.b.bad === 0, 'dungeon NaN at extreme ' + v); same(r, 'dungeon extreme ' + v);
+  }
+  // an old save (localStorage dungeonrack.v1) migrates
+  const S = dStarter('winter'); S.params['fx.hall'] = .9; S.params['dm.2'] = 1; S.params['m4.snd'] = .66; S.dev[0].cur = 3; S.skin = 'keller'; delete S.params['at.len'];
+  const p = dungeon.migrate(JSON.parse(JSON.stringify(S))), tr = Object.fromEntries(p.tracks.map(t => [t.id, t])), fx = Object.fromEntries(p.fx.map(f => [f.id, f]));
+  check(p && p.rack === 'dungeon' && p.bpm === 60 && fx.hall.params.level === .9 && tr.drums.params['mute.2'] === 1 && tr.drums.params['mix.snd'] === .66 && tr.keys.cur === 3
+    && tr.keys.params.inst === 7 && tr.atmos.params.len === 1 && p.skin === 'keller' && p.master[0].type === 'cassette' && p.chain[1].p.keys === 1, 'dungeon old save migrates');
+}
 console.log(fails ? fails + ' failure(s)' : 'all checks passed');
 process.exit(fails ? 1 : 0);
